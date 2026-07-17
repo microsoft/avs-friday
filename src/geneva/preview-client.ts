@@ -20,12 +20,17 @@ export interface CollectedPreview {
   acquisition: AcquisitionReport;
 }
 
+export type ProgressEvent =
+  | { kind: "combinations"; total: number; batches: number; concurrency: number }
+  | { kind: "batch"; done: number; total: number };
+
 export interface PreviewClientOptions {
   /** Base like https://<host>/user-api/v1/tenant/<tenant>/monitor/preview */
   baseUrl: string;
   headers: Record<string, string>;
   /** Re-acquire auth headers when Geneva signals a stale token (302/401). */
   refresh?: () => Promise<Result<Record<string, string>, string>>;
+  onProgress?: (event: ProgressEvent) => void;
   fetchFn?: typeof fetch;
   batchSize?: number;
   concurrency?: number;
@@ -70,6 +75,7 @@ export class PreviewClient {
   private readonly baseUrl: string;
   private currentHeaders: Record<string, string>;
   private readonly refresh: (() => Promise<Result<Record<string, string>, string>>) | undefined;
+  private readonly onProgress: ((event: ProgressEvent) => void) | undefined;
   private refreshInFlight: Promise<Result<Record<string, string>, string>> | null = null;
   private readonly fetchFn: typeof fetch;
   private readonly batchSize: number;
@@ -81,6 +87,7 @@ export class PreviewClient {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.currentHeaders = { Accept: "application/json", ...opts.headers };
     this.refresh = opts.refresh;
+    this.onProgress = opts.onProgress;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.batchSize = opts.batchSize ?? 100;
     this.concurrency = Math.max(1, opts.concurrency ?? 6);
@@ -134,10 +141,20 @@ export class PreviewClient {
     }
 
     const batches = chunk(combos.value, this.batchSize);
+    this.onProgress?.({
+      kind: "combinations",
+      total: combos.value.length,
+      batches: batches.length,
+      concurrency: this.concurrency,
+    });
+
+    let done = 0;
     const perBatch = await mapWithConcurrency(batches, this.concurrency, async (batch) => {
       const out: CombinationResult[] = [];
       const errors = new Set<string>();
       await this.evaluateWithSplit(req, batch, out, errors);
+      done += batch.length;
+      this.onProgress?.({ kind: "batch", done, total: combos.value.length });
       return { out, errors };
     });
 

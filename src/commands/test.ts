@@ -151,6 +151,13 @@ async function acquire(
     baseUrl,
     headers: auth.value.headers(),
     refresh: auth.value.refresh,
+    onProgress: (e) => {
+      if (e.kind === "combinations") {
+        deps.log(`Resolved ${e.total} resources · evaluating in ${e.batches} batch(es), ${e.concurrency} at a time…`);
+      } else {
+        deps.log(`  ${e.done}/${e.total} resources evaluated`);
+      }
+    },
   });
 
   deps.log("Fetching resource combinations and evaluating…");

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PreviewClient, type CollectRequest } from "./preview-client.js";
+import { PreviewClient, type CollectRequest, type ProgressEvent } from "./preview-client.js";
 import { ok } from "../util/result.js";
 
 type Combos = Array<Record<string, string>>;
@@ -110,6 +110,25 @@ describe("PreviewClient.collect", () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.acquisition.requestedCombinations).toBe(0);
+  });
+
+  it("emits a combinations event then per-batch progress events", async () => {
+    const events: ProgressEvent[] = [];
+    const c = new PreviewClient({
+      baseUrl: "https://host/user-api/v1/tenant/T/monitor/preview",
+      headers: {},
+      fetchFn: bodyAwareFetch([
+        comboRoute,
+        { match: (u) => u.endsWith("/preview/"), handle: (cs) => ({ status: 200, json: echo(cs) }) },
+      ]),
+      batchSize: 1,
+      concurrency: 1,
+      onProgress: (e) => events.push(e),
+    });
+    await c.collect(req);
+    expect(events[0]).toEqual({ kind: "combinations", total: 3, batches: 3, concurrency: 1 });
+    const batchEvents = events.filter((e) => e.kind === "batch");
+    expect(batchEvents.at(-1)).toEqual({ kind: "batch", done: 3, total: 3 });
   });
 
   it("refreshes auth and retries once when Geneva returns 302", async () => {
