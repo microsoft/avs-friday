@@ -1,0 +1,138 @@
+import { execFile } from "node:child_process";
+import { ok, err, type Result } from "../util/result.js";
+
+/**
+ * Validated git access to the monitor repo. Every ref from a client is checked
+ * against a strict allowlist and all git calls use execFile with an argument
+ * array — never a shell string — so a ref can't inject a command.
+ */
+
+const REF_PATTERN = /^[A-Za-z0-9._/-]{1,200}$/;
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface GitDeps {
+  runGit?: (args: string[], cwd: string) => Promise<Result<string, string>>;
+  repoPath?: string | undefined;
+}
+
+export interface BranchList {
+  current: string;
+  branches: string[];
+  featureBranches: string[];
+}
+
+export interface MonitorRef {
+  id: string;
+  name: string;
+}
+
+export function isSafeRef(ref: string): boolean {
+  if (!REF_PATTERN.test(ref)) return false;
+  if (ref.includes("..")) return false;
+  if (ref.startsWith("-") || ref.startsWith("/")) return false;
+  return true;
+}
+
+function defaultRunGit(args: string[], cwd: string): Promise<Result<string, string>> {
+  return new Promise((resolve) => {
+    execFile("git", args, { cwd, timeout: 10_000, windowsHide: true }, (error, stdout) => {
+      if (error) return resolve(err(error.message));
+      resolve(ok(stdout));
+    });
+  });
+}
+
+function repoOrErr(deps: GitDeps): Result<string, string> {
+  const repo = deps.repoPath ?? process.env.GENEVA_REPO_PATH;
+  if (!repo) return err("GENEVA_REPO_PATH is not set; branch and ref features are unavailable");
+  return ok(repo);
+}
+
+export async function listBranches(deps: GitDeps = {}): Promise<Result<BranchList, string>> {
+  const repo = repoOrErr(deps);
+  if (!repo.ok) return repo;
+  const runGit = deps.runGit ?? defaultRunGit;
+
+  const currentRes = await runGit(["branch", "--show-current"], repo.value);
+  const current = currentRes.ok ? currentRes.value.trim() || "main" : "main";
+
+  const localRes = await runGit(["branch", "--format=%(refname:short)"], repo.value);
+  const remoteRes = await runGit(["branch", "-r", "--format=%(refname:short)"], repo.value);
+
+  const local = localRes.ok ? splitLines(localRes.value) : [];
+  const remote = remoteRes.ok
+    ? splitLines(remoteRes.value)
+        .filter((b) => !b.includes("HEAD"))
+        .map((b) => b.replace(/^origin\//, ""))
+    : [];
+
+  const all = [...new Set([current, ...local, ...remote])].filter(Boolean);
+  return ok({
+    current,
+    branches: all.filter((b) => !b.startsWith("monitor-hub/")),
+    featureBranches: all.filter((b) => b.startsWith("monitor-hub/")),
+  });
+}
+
+export async function readMonitorAtRef(
+  ref: string,
+  guid: string,
+  deps: GitDeps = {},
+): Promise<Result<Record<string, unknown>, string>> {
+  if (!isSafeRef(ref)) return err(`unsafe git ref: ${ref}`);
+  if (!GUID_PATTERN.test(guid)) return err(`not a monitor guid: ${guid}`);
+  const repo = repoOrErr(deps);
+  if (!repo.ok) return repo;
+  const runGit = deps.runGit ?? defaultRunGit;
+
+  const res = await runGit(["show", `${ref}:MonitorsV2/${guid}.json`], repo.value);
+  if (!res.ok) return err(`monitor ${guid} not found at ${ref}: ${res.error}`);
+  return parseMonitorJson(res.value);
+}
+
+export async function listMonitorsAtRef(
+  ref: string,
+  deps: GitDeps = {},
+): Promise<Result<MonitorRef[], string>> {
+  if (!isSafeRef(ref)) return err(`unsafe git ref: ${ref}`);
+  const repo = repoOrErr(deps);
+  if (!repo.ok) return repo;
+  const runGit = deps.runGit ?? defaultRunGit;
+
+  const listRes = await runGit(["ls-tree", "--name-only", ref, "MonitorsV2/"], repo.value);
+  if (!listRes.ok) return err(`cannot list monitors at ${ref}: ${listRes.error}`);
+
+  const monitors: MonitorRef[] = [];
+  for (const path of splitLines(listRes.value)) {
+    const match = /MonitorsV2\/([0-9a-f-]{36})\.json$/i.exec(path);
+    if (!match) continue;
+    const guid = match[1]!;
+    const read = await readMonitorAtRef(ref, guid, deps);
+    if (read.ok) {
+      const raw = read.value;
+      monitors.push({ id: strOr(raw.id, guid), name: strOr(raw.name, guid) });
+    }
+  }
+  return ok(monitors);
+}
+
+function parseMonitorJson(text: string): Result<Record<string, unknown>, string> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    return err(`invalid monitor JSON: ${(e as Error).message}`);
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return err("monitor JSON must be an object");
+  }
+  return ok(parsed as Record<string, unknown>);
+}
+
+function splitLines(s: string): string[] {
+  return s.split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+function strOr(v: unknown, fallback: string): string {
+  return typeof v === "string" && v.length > 0 ? v : fallback;
+}
