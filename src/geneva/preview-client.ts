@@ -36,6 +36,25 @@ export interface PreviewClientOptions {
   concurrency?: number;
   requestTimeoutMs?: number;
   maxCombinationToReturn?: number;
+  /** Max retries for a 429 throttle response (honoring Retry-After). */
+  maxThrottleRetries?: number;
+  /** Test seam: replaces the real backoff sleep. */
+  sleepFn?: (ms: number) => Promise<void>;
+}
+
+type PreviewErrorKind =
+  | "auth"
+  | "throttle"
+  | "too_many_series"
+  | "timeout"
+  | "network"
+  | "server"
+  | "parse";
+
+interface PreviewError {
+  kind: PreviewErrorKind;
+  message: string;
+  retryAfterMs?: number;
 }
 
 export interface CollectRequest {
@@ -44,9 +63,42 @@ export interface CollectRequest {
   endMs: number;
 }
 
-function classify(status: number): string {
-  if (status === 401 || status === 403 || status === 302) return "auth_error";
-  return "query_error";
+function classifyResponse(res: Response, detail: string): PreviewError {
+  const status = res.status;
+  const snippet = detail.slice(0, 200);
+  if (status === 429) {
+    const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+    return {
+      kind: "throttle",
+      message: `throttled (429): ${snippet}`,
+      ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+    };
+  }
+  if (status === 401 || status === 403 || status === 302) {
+    return { kind: "auth", message: `auth_error ${status}: ${snippet}` };
+  }
+  if (status >= 500 && /too many series/i.test(detail)) {
+    return { kind: "too_many_series", message: `too_many_series ${status}: ${snippet}` };
+  }
+  return { kind: "server", message: `query_error ${status}: ${snippet}` };
+}
+
+/** Retry-After may be seconds or an HTTP date; cap at 60s. */
+function parseRetryAfter(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const secs = Number(header);
+  if (Number.isFinite(secs)) return Math.min(Math.max(secs, 0) * 1000, 60_000);
+  const when = Date.parse(header);
+  if (!Number.isNaN(when)) return Math.min(Math.max(when - Date.now(), 0), 60_000);
+  return undefined;
+}
+
+function backoffMs(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, 8000);
+}
+
+function realSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function chunk<T>(items: T[], size: number): T[][] {
@@ -82,6 +134,8 @@ export class PreviewClient {
   private readonly concurrency: number;
   private readonly requestTimeoutMs: number;
   private readonly maxCombinationToReturn: number;
+  private readonly maxThrottleRetries: number;
+  private readonly sleepFn: (ms: number) => Promise<void>;
 
   constructor(opts: PreviewClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -90,14 +144,16 @@ export class PreviewClient {
     this.onProgress = opts.onProgress;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.batchSize = opts.batchSize ?? 100;
-    this.concurrency = Math.max(1, opts.concurrency ?? 6);
+    this.concurrency = Math.max(1, opts.concurrency ?? 3);
     this.requestTimeoutMs = opts.requestTimeoutMs ?? 120_000;
     this.maxCombinationToReturn = opts.maxCombinationToReturn ?? 5000;
+    this.maxThrottleRetries = opts.maxThrottleRetries ?? 3;
+    this.sleepFn = opts.sleepFn ?? realSleep;
   }
 
   async getCombinations(
     req: CollectRequest,
-  ): Promise<Result<Array<Record<string, string>>, string>> {
+  ): Promise<Result<Array<Record<string, string>>, PreviewError>> {
     const body = JSON.stringify({
       monitorConfiguration: req.monitorConfiguration,
       startTime: req.startMs,
@@ -107,14 +163,16 @@ export class PreviewClient {
     const res = await this.post("/combination", body);
     if (!res.ok) return err(res.error);
     const parsed = combinationListSchema.safeParse(res.value);
-    if (!parsed.success) return err(`combination response parse error: ${parsed.error.message}`);
+    if (!parsed.success) {
+      return err({ kind: "parse", message: `combination response parse error: ${parsed.error.message}` });
+    }
     return ok(parsed.data.combinations);
   }
 
   async evaluateBatch(
     req: CollectRequest,
     combinations: Array<Record<string, string>>,
-  ): Promise<Result<CombinationResult[], string>> {
+  ): Promise<Result<CombinationResult[], PreviewError>> {
     const body = JSON.stringify({
       monitorConfiguration: req.monitorConfiguration,
       combinations,
@@ -125,14 +183,16 @@ export class PreviewClient {
     const res = await this.post("/", body);
     if (!res.ok) return err(res.error);
     const parsed = batchPreviewResultSchema.safeParse(res.value);
-    if (!parsed.success) return err(`preview response parse error: ${parsed.error.message}`);
+    if (!parsed.success) {
+      return err({ kind: "parse", message: `preview response parse error: ${parsed.error.message}` });
+    }
     return ok(parsed.data.combinationResult);
   }
 
   /** Two-step collect: combinations, then batched evaluate (concurrent). Fail-closed. */
   async collect(req: CollectRequest): Promise<Result<CollectedPreview, string>> {
     const combos = await this.getCombinations(req);
-    if (!combos.ok) return err(combos.error);
+    if (!combos.ok) return err(combos.error.message);
     if (combos.value.length === 0) {
       return ok({
         batch: { combinationResult: [] },
@@ -175,7 +235,12 @@ export class PreviewClient {
     });
   }
 
-  /** Evaluate a group; on a server error, halve and retry to isolate bad combos. */
+  /**
+   * Evaluate a group. ONLY the genuine per-partition "too many series" cap is
+   * isolated by halving — any other failure (throttle, timeout, auth, server)
+   * is recorded without subdividing, so a throttle is never amplified into more
+   * calls.
+   */
   private async evaluateWithSplit(
     req: CollectRequest,
     group: Array<Record<string, string>>,
@@ -187,36 +252,45 @@ export class PreviewClient {
       out.push(...result.value);
       return;
     }
-    if (group.length <= 1) {
-      errors.add(result.error);
+    if (result.error.kind === "too_many_series" && group.length > 1) {
+      const mid = Math.ceil(group.length / 2);
+      await this.evaluateWithSplit(req, group.slice(0, mid), out, errors);
+      await this.evaluateWithSplit(req, group.slice(mid), out, errors);
       return;
     }
-    const mid = Math.ceil(group.length / 2);
-    await this.evaluateWithSplit(req, group.slice(0, mid), out, errors);
-    await this.evaluateWithSplit(req, group.slice(mid), out, errors);
+    errors.add(result.error.message);
   }
 
-  private async post(path: string, body: string): Promise<Result<unknown, string>> {
-    let sent = await this.send(path, body);
-    if (sent.ok && isAuthStale(sent.value.status) && this.refresh) {
-      const refreshed = await this.refreshAuth();
-      if (refreshed.ok) sent = await this.send(path, body);
-    }
-    if (!sent.ok) return err(sent.error);
+  /** POST with token-refresh on stale auth and bounded backoff on 429 throttle. */
+  private async post(path: string, body: string): Promise<Result<unknown, PreviewError>> {
+    for (let attempt = 0; ; attempt++) {
+      let sent = await this.send(path, body);
+      if (sent.ok && isAuthStale(sent.value.status) && this.refresh) {
+        const refreshed = await this.refreshAuth();
+        if (refreshed.ok) sent = await this.send(path, body);
+      }
+      if (!sent.ok) return err(sent.error);
 
-    const res = sent.value;
-    if (!res.ok) {
+      const res = sent.value;
+      if (res.ok) {
+        try {
+          return ok(await res.json());
+        } catch (e) {
+          return err({ kind: "parse", message: `response_parse_error: ${(e as Error).message}` });
+        }
+      }
+
       const detail = await safeText(res);
-      return err(`${classify(res.status)} ${res.status}: ${detail.slice(0, 200)}`);
-    }
-    try {
-      return ok(await res.json());
-    } catch (e) {
-      return err(`response_parse_error: ${(e as Error).message}`);
+      const problem = classifyResponse(res, detail);
+      if (problem.kind === "throttle" && attempt < this.maxThrottleRetries) {
+        await this.sleepFn(problem.retryAfterMs ?? backoffMs(attempt));
+        continue;
+      }
+      return err(problem);
     }
   }
 
-  private async send(path: string, body: string): Promise<Result<Response, string>> {
+  private async send(path: string, body: string): Promise<Result<Response, PreviewError>> {
     try {
       const res = await this.fetchFn(`${this.baseUrl}${path}`, {
         method: "POST",
@@ -228,11 +302,12 @@ export class PreviewClient {
     } catch (e) {
       const error = e as Error;
       if (error.name === "TimeoutError" || error.name === "AbortError") {
-        return err(
-          `timeout after ${Math.round(this.requestTimeoutMs / 1000)}s — Geneva is slow or throttling; retry shortly`,
-        );
+        return err({
+          kind: "timeout",
+          message: `timeout after ${Math.round(this.requestTimeoutMs / 1000)}s — Geneva is slow or throttling; retry shortly`,
+        });
       }
-      return err(`network_error: ${error.message}`);
+      return err({ kind: "network", message: `network_error: ${error.message}` });
     }
   }
 

@@ -18,6 +18,7 @@ function bodyAwareFetch(handlers: Handler[]): typeof fetch {
     return {
       ok: status >= 200 && status < 300,
       status,
+      headers: new Headers(),
       json: async () => json,
       text: async () => JSON.stringify(json),
     } as unknown as Response;
@@ -66,12 +67,15 @@ describe("PreviewClient.collect", () => {
     expect(r.value.acquisition.failedCombinations).toHaveLength(0);
   });
 
-  it("halves a failing batch and recovers resources that evaluate one at a time", async () => {
+  it("halves a failing batch only for the too-many-series cap and recovers", async () => {
     const c = client([
       comboRoute,
       {
         match: (u) => u.endsWith("/preview/"),
-        handle: (cs) => (cs.length > 1 ? { status: 500, json: { message: "too big" } } : { status: 200, json: echo(cs) }),
+        handle: (cs) =>
+          cs.length > 1
+            ? { status: 500, json: { message: "Too many series requested. Maximum allowed 200" } }
+            : { status: 200, json: echo(cs) },
       },
     ]);
     const r = await c.collect(req);
@@ -81,17 +85,81 @@ describe("PreviewClient.collect", () => {
     expect(r.value.acquisition.failedCombinations).toHaveLength(0);
   });
 
-  it("marks combinations that fail even at size one as failed", async () => {
+  it("does NOT split on a generic server error (no amplification)", async () => {
+    let previewCalls = 0;
     const c = client([
       comboRoute,
-      { match: (u) => u.endsWith("/preview/"), handle: () => ({ status: 500, json: { message: "boom" } }) },
+      {
+        match: (u) => u.endsWith("/preview/"),
+        handle: () => {
+          previewCalls++;
+          return { status: 500, json: { message: "boom" } };
+        },
+      },
     ]);
     const r = await c.collect(req);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.value.batch.combinationResult).toHaveLength(0);
+    // One batch of 3 fails once — it must not subdivide into more calls.
+    expect(previewCalls).toBe(1);
     expect(r.value.acquisition.failedCombinations).toHaveLength(3);
-    expect(r.value.acquisition.batchErrors.length).toBeGreaterThan(0);
+  });
+
+  it("does NOT split on a 429 throttle and backs off instead", async () => {
+    let previewCalls = 0;
+    const slept: number[] = [];
+    const c = new PreviewClient({
+      baseUrl: "https://host/user-api/v1/tenant/T/monitor/preview",
+      headers: {},
+      fetchFn: bodyAwareFetch([
+        comboRoute,
+        {
+          match: (u) => u.endsWith("/preview/"),
+          handle: (cs) => {
+            previewCalls++;
+            return previewCalls <= 2 ? { status: 429, json: { message: "throttled" } } : { status: 200, json: echo(cs) };
+          },
+        },
+      ]),
+      sleepFn: async (ms) => {
+        slept.push(ms);
+      },
+    });
+    const r = await c.collect(req);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // 2 throttles (retried, not split) then success = 3 calls for the one group.
+    expect(previewCalls).toBe(3);
+    expect(slept.length).toBe(2);
+    expect(r.value.acquisition.failedCombinations).toHaveLength(0);
+  });
+
+  it("gives up after maxThrottleRetries and records the throttle once", async () => {
+    let previewCalls = 0;
+    const c = new PreviewClient({
+      baseUrl: "https://host/user-api/v1/tenant/T/monitor/preview",
+      headers: {},
+      batchSize: 3,
+      fetchFn: bodyAwareFetch([
+        comboRoute,
+        {
+          match: (u) => u.endsWith("/preview/"),
+          handle: () => {
+            previewCalls++;
+            return { status: 429, json: { message: "throttled" } };
+          },
+        },
+      ]),
+      maxThrottleRetries: 2,
+      sleepFn: async () => {},
+    });
+    const r = await c.collect(req);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // initial + 2 retries = 3 attempts, no subdivision.
+    expect(previewCalls).toBe(3);
+    expect(r.value.acquisition.failedCombinations).toHaveLength(3);
+    expect(r.value.acquisition.batchErrors.some((e) => e.includes("429"))).toBe(true);
   });
 
   it("is fatal when the combination call is forbidden", async () => {
