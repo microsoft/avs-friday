@@ -90,8 +90,12 @@ function asObject(body: unknown): any {
 
 export function startServer(options: ServeOptions): Promise<Server> {
   const server = createServer((req, res) => void handleRequest(req, res, options));
-  return new Promise((resolve) => {
-    server.listen(options.port, options.host, () => resolve(server));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(options.port, options.host, () => {
+      server.removeListener("error", reject);
+      resolve(server);
+    });
   });
 }
 

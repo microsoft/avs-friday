@@ -37,7 +37,18 @@ export async function runServe(
     return null;
   }
 
-  const server = await startServer({ port: options.port, host: options.host, webDir });
+  let server;
+  try {
+    server = await startServer({ port: options.port, host: options.host, webDir });
+  } catch (e) {
+    const error = e as NodeJS.ErrnoException;
+    if (error.code === "EADDRINUSE") {
+      log(`error: port ${options.port} is already in use. Try: friday serve --port ${options.port + 1}`);
+    } else {
+      log(`error: could not start server: ${error.message}`);
+    }
+    return null;
+  }
   const url = `http://${options.host}:${options.port}`;
   log(`FRIDAY simulate UI running at ${url}`);
   log("Press Ctrl+C to stop.");

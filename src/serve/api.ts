@@ -2,7 +2,7 @@ import { loadMonitor as defaultLoadMonitor, type LoadedMonitor } from "../monito
 import {
   listBranches as defaultListBranches,
   readMonitorAtRef as defaultReadMonitorAtRef,
-  listMonitorsAtRef as defaultListMonitorsAtRef,
+  listMonitorsFromDisk as defaultListMonitorsFromDisk,
   type BranchList,
   type MonitorRef,
 } from "./git.js";
@@ -30,7 +30,7 @@ export interface ApiDeps {
   loadMonitor?: typeof defaultLoadMonitor;
   listBranches?: typeof defaultListBranches;
   readMonitorAtRef?: typeof defaultReadMonitorAtRef;
-  listMonitorsAtRef?: typeof defaultListMonitorsAtRef;
+  listMonitorsFromDisk?: typeof defaultListMonitorsFromDisk;
   resolveAuth?: typeof defaultResolveAuth;
   resolveHomeStamp?: typeof defaultResolveHomeStamp;
   simulationDeps?: SimulationDeps;
@@ -62,7 +62,7 @@ export async function handleHealth(deps: ApiDeps = {}): Promise<HealthReport> {
   const env = deps.env ?? process.env;
   const resolveAuth = deps.resolveAuth ?? defaultResolveAuth;
   const resolveHomeStamp = deps.resolveHomeStamp ?? defaultResolveHomeStamp;
-  const repoPath = env.GENEVA_REPO_PATH ?? null;
+  const repoPath = env.GENEVA_GIT_REPO_PATH ?? env.GENEVA_REPO_PATH ?? null;
 
   const auth = await resolveAuth();
   if (isErr(auth)) {
@@ -83,11 +83,14 @@ export async function handleBranches(deps: ApiDeps = {}): Promise<Result<BranchL
 }
 
 export async function handleMonitors(
-  ref: string | undefined,
+  _ref: string | undefined,
   deps: ApiDeps = {},
 ): Promise<Result<{ monitors: MonitorRef[] }, string>> {
-  const listMonitorsAtRef = deps.listMonitorsAtRef ?? defaultListMonitorsAtRef;
-  const resolved = await listMonitorsAtRef(ref ?? "HEAD");
+  const env = deps.env ?? process.env;
+  const repoPath = env.GENEVA_REPO_PATH ?? env.GENEVA_GIT_REPO_PATH;
+  if (!repoPath) return err("GENEVA_REPO_PATH is not set; cannot list monitors");
+  const listFromDisk = deps.listMonitorsFromDisk ?? defaultListMonitorsFromDisk;
+  const resolved = await listFromDisk(repoPath);
   if (isErr(resolved)) return resolved;
   return ok({ monitors: resolved.value });
 }
@@ -155,8 +158,7 @@ async function resolveMonitor(
     return loadMonitor(monitor);
   }
   const readMonitorAtRef = deps.readMonitorAtRef ?? defaultReadMonitorAtRef;
-  const listMonitorsAtRef = deps.listMonitorsAtRef ?? defaultListMonitorsAtRef;
-  const guid = await resolveGuid(monitor, ref, listMonitorsAtRef);
+  const guid = await resolveGuid(monitor, deps);
   if (isErr(guid)) return guid;
   const raw = await readMonitorAtRef(ref, guid.value);
   if (isErr(raw)) return raw;
@@ -165,17 +167,17 @@ async function resolveMonitor(
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function resolveGuid(
-  monitor: string,
-  ref: string,
-  listMonitorsAtRef: typeof defaultListMonitorsAtRef,
-): Promise<Result<string, string>> {
+async function resolveGuid(monitor: string, deps: ApiDeps): Promise<Result<string, string>> {
   if (GUID.test(monitor)) return ok(monitor);
-  const list = await listMonitorsAtRef(ref);
+  const env = deps.env ?? process.env;
+  const repoPath = env.GENEVA_REPO_PATH ?? env.GENEVA_GIT_REPO_PATH;
+  if (!repoPath) return err(`"${monitor}" is not a guid and GENEVA_REPO_PATH is unset`);
+  const listFromDisk = deps.listMonitorsFromDisk ?? defaultListMonitorsFromDisk;
+  const list = await listFromDisk(repoPath);
   if (isErr(list)) return list;
   const matches = list.value.filter((m) => m.name.toLowerCase() === monitor.toLowerCase());
-  if (matches.length === 0) return err(`no monitor named "${monitor}" at ${ref}`);
-  if (matches.length > 1) return err(`"${monitor}" is ambiguous at ${ref}; pass the guid`);
+  if (matches.length === 0) return err(`no monitor named "${monitor}"`);
+  if (matches.length > 1) return err(`"${monitor}" is ambiguous; pass the guid`);
   return ok(matches[0]!.id);
 }
 

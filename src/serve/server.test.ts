@@ -4,8 +4,9 @@ import { ok } from "../util/result.js";
 import type { ApiDeps } from "./api.js";
 
 const deps: ApiDeps = {
+  env: { GENEVA_REPO_PATH: "/repo" },
   listBranches: async () => ok({ current: "main", branches: ["main"], featureBranches: [] }),
-  listMonitorsAtRef: async () => ok([{ id: "guid-a", name: "Alpha" }]),
+  listMonitorsFromDisk: async () => ok([{ id: "guid-a", name: "Alpha" }]),
 };
 
 describe("isSameOrigin", () => {

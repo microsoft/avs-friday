@@ -98,8 +98,11 @@ describe("handleBranches", () => {
 });
 
 describe("handleMonitors", () => {
-  it("lists monitors at a ref", async () => {
-    const r = await handleMonitors("main", { listMonitorsAtRef: async () => ok([{ id: "guid-a", name: "Alpha" }]) });
+  it("lists monitors from disk", async () => {
+    const r = await handleMonitors("main", {
+      env: { GENEVA_REPO_PATH: "/repo" },
+      listMonitorsFromDisk: async () => ok([{ id: "guid-a", name: "Alpha" }]),
+    });
     expect(r.ok && r.value.monitors).toHaveLength(1);
   });
 });
@@ -116,7 +119,8 @@ describe("handleSimulate", () => {
     const r = await handleSimulate(
       { monitor: "Alpha", ref: "feature", timeRange: "1h" },
       baseDeps({
-        listMonitorsAtRef: async () => ok([{ id: "guid-a", name: "Alpha" }]),
+        env: { GENEVA_REPO_PATH: "/repo" },
+        listMonitorsFromDisk: async () => ok([{ id: "guid-a", name: "Alpha" }]),
         readMonitorAtRef: async () => ok(monitorRaw),
       }),
     );
@@ -138,7 +142,8 @@ describe("handleCompare", () => {
   it("runs base and change refs and diffs them", async () => {
     let call = 0;
     const deps = baseDeps({
-      listMonitorsAtRef: async () => ok([{ id: "guid-a", name: "Alpha" }]),
+      env: { GENEVA_REPO_PATH: "/repo" },
+      listMonitorsFromDisk: async () => ok([{ id: "guid-a", name: "Alpha" }]),
       readMonitorAtRef: async () => ok(monitorRaw),
       simulationDeps: {
         resolveAuth: async () => ok(authCtx),

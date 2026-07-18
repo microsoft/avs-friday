@@ -3,6 +3,10 @@ dist/
 coverage/
 *.log
 
+# Web SPA build artifacts
+web/node_modules/
+web/dist/
+
 # Generated reports - never commit
 friday-report.*
 friday-live.*

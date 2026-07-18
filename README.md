@@ -34,8 +34,29 @@ npm i -g @avs/friday
 
 ```
 friday test <monitor> [options]     # monitor = path | guid | name
+friday serve [--port 7071]          # local web UI: pick monitor + branch, run, compare
 friday doctor [--json]              # check auth, Geneva reachability, repo
 ```
+
+### Simulate UI (`friday serve`)
+
+`friday serve` launches a local web app (binds `127.0.0.1` only) that mirrors the
+old Spire simulate page on the new preview backend:
+
+- **Searchable monitor picker** — every monitor in the repo, filter as you type.
+- **Searchable branch selector** — the monitor repo's own git branches.
+- **Single mode** — run one monitor at one branch → per-resource grid grouped by dimension.
+- **Compare mode** — base branch vs change branch → per-resource diff (new firing,
+  resolved, severity up/down, indeterminate) with base/change tabs.
+
+It needs two env vars (same names Spire uses):
+
+- `GENEVA_REPO_PATH` — a checkout that contains `MonitorsV2/*.json` (for the monitor list).
+- `GENEVA_GIT_REPO_PATH` — the monitor **git** clone (for branches + reading a monitor at a ref).
+  Falls back to `GENEVA_REPO_PATH` when unset.
+
+Secrets never reach the browser: auth stays server-side; the page only receives
+simulation envelopes.
 
 Examples:
 

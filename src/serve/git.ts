@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { ok, err, type Result } from "../util/result.js";
 
 /**
@@ -43,8 +45,11 @@ function defaultRunGit(args: string[], cwd: string): Promise<Result<string, stri
 }
 
 function repoOrErr(deps: GitDeps): Result<string, string> {
-  const repo = deps.repoPath ?? process.env.GENEVA_REPO_PATH;
-  if (!repo) return err("GENEVA_REPO_PATH is not set; branch and ref features are unavailable");
+  const env = process.env;
+  const repo = deps.repoPath ?? env.GENEVA_GIT_REPO_PATH ?? env.GENEVA_REPO_PATH;
+  if (!repo) {
+    return err("GENEVA_GIT_REPO_PATH is not set; branch and ref features need a monitor git clone");
+  }
   return ok(repo);
 }
 
@@ -111,6 +116,33 @@ export async function listMonitorsAtRef(
     if (read.ok) {
       const raw = read.value;
       monitors.push({ id: strOr(raw.id, guid), name: strOr(raw.name, guid) });
+    }
+  }
+  return ok(monitors);
+}
+
+/**
+ * List monitors by reading MonitorsV2/*.json straight from disk. Fast (no git
+ * subprocess per file) and ref-independent — the chosen monitor is still read
+ * at its exact ref when a simulation runs. This mirrors how the portal lists.
+ */
+export async function listMonitorsFromDisk(repoPath: string): Promise<Result<MonitorRef[], string>> {
+  const dir = join(repoPath, "MonitorsV2");
+  let files: string[];
+  try {
+    files = (await readdir(dir)).filter((f) => f.toLowerCase().endsWith(".json"));
+  } catch (e) {
+    return err(`cannot read ${dir}: ${(e as Error).message}`);
+  }
+
+  const monitors: MonitorRef[] = [];
+  for (const file of files) {
+    try {
+      const raw = JSON.parse(await readFile(join(dir, file), "utf8")) as Record<string, unknown>;
+      const guid = file.replace(/\.json$/i, "");
+      monitors.push({ id: strOr(raw.id, guid), name: strOr(raw.name, guid) });
+    } catch {
+      // skip unreadable/non-JSON files
     }
   }
   return ok(monitors);

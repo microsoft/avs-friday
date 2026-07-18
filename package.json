@@ -16,12 +16,14 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:web": "npm --prefix web install --no-audit --no-fund && npm --prefix web run build",
     "prepare": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",
-    "validate": "npm run typecheck && npm run test && npm run lint"
+    "validate": "npm run typecheck && npm run test && npm run lint",
+    "validate:web": "npm --prefix web run typecheck && npm --prefix web run test"
   },
   "dependencies": {
     "zod": "^3.24.1"
