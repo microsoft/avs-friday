@@ -2,23 +2,15 @@ import { writeFile as fsWriteFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { loadMonitor as defaultLoadMonitor } from "../monitor/loader.js";
 import { resolveAuth as defaultResolveAuth, resolveHomeStamp as defaultResolveHomeStamp } from "../geneva/auth.js";
-import {
-  PreviewClient,
-  type CollectRequest,
-  type CollectedPreview,
-  type PreviewClientOptions,
-} from "../geneva/preview-client.js";
-import { envelopeFromPreview, monitorContentHash, type PreviewContext } from "../report/from-preview.js";
+import { type PreviewClientOptions } from "../geneva/preview-client.js";
+import { runSimulation, type PreviewCollector } from "../report/simulate.js";
+export type { PreviewCollector };
 import { renderHtml } from "../report/render-html.js";
 import { renderMarkdown } from "../report/render-markdown.js";
 import { EXIT, exitCodeFor, type ExitCode } from "../cli/exit-codes.js";
 import type { TestOptions } from "../cli/parse-args.js";
 import type { SimulationEnvelopeV1 } from "../report/envelope.js";
-import { isErr, type Result } from "../util/result.js";
-
-export interface PreviewCollector {
-  collect(req: CollectRequest): Promise<Result<CollectedPreview, string>>;
-}
+import { isErr } from "../util/result.js";
 
 export interface TestDeps {
   loadMonitor?: typeof defaultLoadMonitor;
@@ -58,12 +50,8 @@ async function defaultOpen(path: string): Promise<void> {
 
 export async function runTest(options: TestOptions, deps: TestDeps = {}): Promise<TestOutcome> {
   const loadMonitor = deps.loadMonitor ?? defaultLoadMonitor;
-  const resolveAuth = deps.resolveAuth ?? defaultResolveAuth;
-  const resolveHomeStamp = deps.resolveHomeStamp ?? defaultResolveHomeStamp;
-  const makeClient = deps.makeClient ?? ((o: PreviewClientOptions) => new PreviewClient(o));
   const writeFile = deps.writeFile ?? ((p: string, d: string) => fsWriteFile(p, d, "utf8"));
   const openFile = deps.openFile ?? defaultOpen;
-  const now = deps.now ?? Date.now;
   const log = deps.log ?? ((m: string) => process.stderr.write(`${m}\n`));
 
   log(`Loading monitor ${options.monitor}…`);
@@ -77,31 +65,35 @@ export async function runTest(options: TestOptions, deps: TestDeps = {}): Promis
     return { exitCode: EXIT.failed, envelope: null, reportPath: null, stderr: "no tenant on the monitor; pass --tenant" };
   }
 
-  const contentHash = monitorContentHash(monitor.value.raw);
-  const baseCtx = {
-    monitor: { id: monitor.value.id, name: monitor.value.name, version: monitor.value.version },
-    tenant,
-    contentHash,
-    windowStartMs: options.startMs,
-    windowEndMs: options.endMs,
-  };
-
-  const collected = await acquire(options, tenant, monitor.value.raw, {
-    resolveAuth,
-    resolveHomeStamp,
-    makeClient,
-    log,
-  });
-
-  const ctx: PreviewContext = {
-    ...baseCtx,
-    homeStamp: collected.homeStamp,
-    generatedAtMs: now(),
-    acquisition: collected.acquisition,
-  };
+  log("Fetching resource combinations and evaluating…");
+  const envelope = await runSimulation(
+    {
+      monitor: {
+        id: monitor.value.id,
+        name: monitor.value.name,
+        version: monitor.value.version,
+        raw: monitor.value.raw,
+      },
+      tenant,
+      startMs: options.startMs,
+      endMs: options.endMs,
+    },
+    {
+      ...(deps.resolveAuth ? { resolveAuth: deps.resolveAuth } : {}),
+      ...(deps.resolveHomeStamp ? { resolveHomeStamp: deps.resolveHomeStamp } : {}),
+      ...(deps.makeClient ? { makeClient: deps.makeClient } : {}),
+      ...(deps.now ? { now: deps.now } : {}),
+      onProgress: (e) => {
+        if (e.kind === "combinations") {
+          log(`Resolved ${e.total} resources · evaluating in ${e.batches} batch(es), ${e.concurrency} at a time…`);
+        } else {
+          log(`  ${e.done}/${e.total} resources evaluated`);
+        }
+      },
+    },
+  );
 
   log("Rendering report…");
-  const envelope = envelopeFromPreview(collected.batch, ctx);
   const reportPath = await emit(envelope, options, { writeFile, openFile, log });
 
   return {
@@ -110,65 +102,6 @@ export async function runTest(options: TestOptions, deps: TestDeps = {}): Promis
     reportPath,
     stderr: null,
   };
-}
-
-interface AcquireDeps {
-  resolveAuth: typeof defaultResolveAuth;
-  resolveHomeStamp: typeof defaultResolveHomeStamp;
-  makeClient: (opts: PreviewClientOptions) => PreviewCollector;
-  log: (msg: string) => void;
-}
-
-interface Acquired {
-  batch: CollectedPreview["batch"];
-  acquisition: CollectedPreview["acquisition"];
-  homeStamp: string;
-}
-
-/** Resolve auth + home stamp, then collect. Any failure becomes a batch error. */
-async function acquire(
-  options: TestOptions,
-  tenant: string,
-  monitorConfiguration: Record<string, unknown>,
-  deps: AcquireDeps,
-): Promise<Acquired> {
-  const empty = (reason: string, homeStamp = ""): Acquired => ({
-    batch: { combinationResult: [] },
-    acquisition: { requestedCombinations: 0, batchErrors: [reason], failedCombinations: [] },
-    homeStamp,
-  });
-
-  deps.log("Resolving Geneva auth…");
-  const auth = await deps.resolveAuth();
-  if (isErr(auth)) return empty(auth.error);
-
-  deps.log(`Resolving home stamp for ${tenant}…`);
-  const stamp = await deps.resolveHomeStamp(tenant, auth.value);
-  if (isErr(stamp)) return empty(stamp.error);
-
-  const baseUrl = `${auth.value.hostFor(stamp.value)}/v1/tenant/${tenant}/monitor/preview`;
-  const client = deps.makeClient({
-    baseUrl,
-    headers: auth.value.headers(),
-    refresh: auth.value.refresh,
-    onProgress: (e) => {
-      if (e.kind === "combinations") {
-        deps.log(`Resolved ${e.total} resources · evaluating in ${e.batches} batch(es), ${e.concurrency} at a time…`);
-      } else {
-        deps.log(`  ${e.done}/${e.total} resources evaluated`);
-      }
-    },
-  });
-
-  deps.log("Fetching resource combinations and evaluating…");
-  const result = await client.collect({
-    monitorConfiguration,
-    startMs: options.startMs,
-    endMs: options.endMs,
-  });
-  if (isErr(result)) return empty(result.error, stamp.value);
-
-  return { batch: result.value.batch, acquisition: result.value.acquisition, homeStamp: stamp.value };
 }
 
 interface EmitDeps {
