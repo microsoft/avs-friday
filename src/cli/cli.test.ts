@@ -78,6 +78,25 @@ describe("parseArgs", () => {
     const p = parseArgs(["doctor", "--json"]);
     expect(p.kind === "doctor" && p.json).toBe(true);
   });
+
+  it("parses serve with defaults and overrides", () => {
+    const def = parseArgs(["serve"]);
+    expect(def.kind).toBe("serve");
+    if (def.kind !== "serve") throw new Error("expected serve");
+    expect(def.options.port).toBe(7071);
+    expect(def.options.host).toBe("127.0.0.1");
+    expect(def.options.open).toBe(true);
+
+    const custom = parseArgs(["serve", "--port", "8080", "--host", "0.0.0.0", "--no-open"]);
+    if (custom.kind !== "serve") throw new Error("expected serve");
+    expect(custom.options.port).toBe(8080);
+    expect(custom.options.open).toBe(false);
+  });
+
+  it("rejects an invalid serve port", () => {
+    expect(parseArgs(["serve", "--port", "notaport"]).kind).toBe("error");
+    expect(parseArgs(["serve", "--port", "99999"]).kind).toBe("error");
+  });
 });
 
 function env(over: Partial<SimulationEnvelopeV1>): SimulationEnvelopeV1 {

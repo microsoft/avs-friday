@@ -14,13 +14,21 @@ export interface TestOptions {
   groupBy: string | null;
 }
 
+export interface ServeOptions {
+  port: number;
+  host: string;
+  open: boolean;
+}
+
 export type ParsedCommand =
   | { kind: "test"; options: TestOptions }
   | { kind: "doctor"; json: boolean }
+  | { kind: "serve"; options: ServeOptions }
   | { kind: "help" }
   | { kind: "error"; message: string };
 
 const DEFAULT_RANGE = "6h";
+const DEFAULT_PORT = 7071;
 const FORMATS: ReportFormat[] = ["html", "md", "json"];
 
 interface RawFlags {
@@ -29,7 +37,7 @@ interface RawFlags {
   bools: Set<string>;
 }
 
-const VALUE_FLAGS = new Set(["--time-range", "--start", "--end", "--tenant", "--report", "--format", "--group-by"]);
+const VALUE_FLAGS = new Set(["--time-range", "--start", "--end", "--tenant", "--report", "--format", "--group-by", "--port", "--host"]);
 const BOOL_FLAGS = new Set(["--no-open", "--fail-on-fire", "--json", "--help", "-h"]);
 
 function tokenize(argv: string[]): RawFlags | string {
@@ -100,11 +108,14 @@ export function parseArgs(argv: string[], now: number = Date.now()): ParsedComma
   if (command === "doctor") {
     return { kind: "doctor", json: tokenized.bools.has("--json") };
   }
+  if (command === "serve") {
+    return parseServe(tokenized);
+  }
   if (command === "help") {
     return { kind: "help" };
   }
   if (command !== "test") {
-    return { kind: "error", message: `unknown command "${command}" (expected test or doctor)` };
+    return { kind: "error", message: `unknown command "${command}" (expected test, serve, or doctor)` };
   }
 
   const monitor = rest[0];
@@ -130,6 +141,25 @@ export function parseArgs(argv: string[], now: number = Date.now()): ParsedComma
       failOnFire: tokenized.bools.has("--fail-on-fire"),
       format,
       groupBy: tokenized.values.get("--group-by") ?? null,
+    },
+  };
+}
+
+function parseServe(flags: RawFlags): ParsedCommand {
+  const portRaw = flags.values.get("--port");
+  let port = DEFAULT_PORT;
+  if (portRaw !== undefined) {
+    port = Number(portRaw);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return { kind: "error", message: `invalid --port "${portRaw}"` };
+    }
+  }
+  return {
+    kind: "serve",
+    options: {
+      port,
+      host: flags.values.get("--host") ?? "127.0.0.1",
+      open: !flags.bools.has("--no-open"),
     },
   };
 }

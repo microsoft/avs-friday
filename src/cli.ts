@@ -2,6 +2,7 @@ import { parseArgs } from "./cli/parse-args.js";
 import { EXIT, type ExitCode } from "./cli/exit-codes.js";
 import { runTest } from "./commands/test.js";
 import { runDoctor, type DoctorReport } from "./commands/doctor.js";
+import { runServe } from "./commands/serve.js";
 import type { SimulationEnvelopeV1 } from "./report/envelope.js";
 
 export interface CliIo {
@@ -13,6 +14,7 @@ const HELP = `friday — test a Geneva V2 monitor against real data via Geneva's
 
 Usage:
   friday test <monitor> [options]     monitor = path | guid | name
+  friday serve [options]              launch the local simulate UI
   friday doctor [--json]              check auth, Geneva reachability, repo
 
 Options for test:
@@ -24,6 +26,11 @@ Options for test:
   --fail-on-fire                 exit 1 when the monitor would fire
   --group-by <dimension|none>    group resources by a dimension (default: location)
   --format <html|md|json>        report format (default html)
+
+Options for serve:
+  --port <n>                     port to bind (default 7071)
+  --host <addr>                  host to bind (default 127.0.0.1)
+  --no-open                      do not auto-open the browser
 
 Exit codes: 0 clean · 1 would-fire (with --fail-on-fire) · 2 failed · 3 indeterminate · 64 usage`;
 
@@ -67,6 +74,12 @@ export async function main(
     const report = await runDoctor();
     printDoctor(report, parsed.json, io);
     return report.ok ? EXIT.ok : EXIT.failed;
+  }
+  if (parsed.kind === "serve") {
+    const started = await runServe(parsed.options, io.stdout);
+    if (!started) return EXIT.failed;
+    await new Promise<void>(() => {}); // run until Ctrl+C
+    return EXIT.ok;
   }
 
   const outcome = await runTest(parsed.options);

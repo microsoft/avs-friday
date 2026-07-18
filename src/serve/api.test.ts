@@ -10,7 +10,6 @@ import {
 } from "./api.js";
 import { ok, err } from "../util/result.js";
 import type { AuthSession } from "../geneva/auth.js";
-import type { SimulationEnvelopeV1, ResourceResult } from "../report/envelope.js";
 import type { PreviewCollector } from "../report/simulate.js";
 
 const authCtx: AuthSession = {
