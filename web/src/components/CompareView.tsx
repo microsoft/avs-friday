@@ -15,6 +15,11 @@ const DIFF_LABEL: Record<string, string> = {
   unchanged: "unchanged",
 };
 
+function sideLabel(status: string, severity: number | null): string {
+  const label = status === "error" ? "unknown" : status === "no_data" ? "no data" : status;
+  return severity !== null ? `${label} (sev${severity})` : label;
+}
+
 export function CompareView({ cmp, groupBy }: { cmp: Comparison; groupBy: string | null }) {
   const [tab, setTab] = useState<"overview" | "base" | "change">("overview");
   const s = cmp.diff.summary;
@@ -55,8 +60,8 @@ export function CompareView({ cmp, groupBy }: { cmp: Comparison; groupBy: string
                   <tr key={d.key}>
                     <td className={`diff-${d.diffType}`}>{DIFF_LABEL[d.diffType] ?? d.diffType}</td>
                     <td className="mono">{dimsLabel(d.key)}</td>
-                    <td>{d.baseStatus}{d.baseSeverity !== null ? ` (sev${d.baseSeverity})` : ""}</td>
-                    <td>{d.changeStatus}{d.changeSeverity !== null ? ` (sev${d.changeSeverity})` : ""}</td>
+                    <td>{sideLabel(d.baseStatus, d.baseSeverity)}</td>
+                    <td>{sideLabel(d.changeStatus, d.changeSeverity)}</td>
                   </tr>
                 ))}
               </tbody>

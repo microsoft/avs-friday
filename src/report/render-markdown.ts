@@ -10,6 +10,10 @@ function dims(key: string): string {
   return key.replace(/;/g, ", ");
 }
 
+function statusLabelMd(status: ReportModel["resources"][number]["status"]): string {
+  return status === "error" ? "unknown" : status === "no_data" ? "no data" : status;
+}
+
 function resourceRowsMd(resources: ReportModel["resources"]): string[] {
   const rows = [
     "| Status | Resource | Sev | Firing points | Message |",
@@ -17,7 +21,7 @@ function resourceRowsMd(resources: ReportModel["resources"]): string[] {
   ];
   for (const r of resources) {
     rows.push(
-      `| ${r.status} | ${cell(dims(r.key))} | ${r.severity ?? ""} | ${r.firingCount} | ${cell(r.message ?? "")} |`,
+      `| ${statusLabelMd(r.status)} | ${cell(dims(r.key))} | ${r.severity ?? ""} | ${r.firingCount} | ${cell(r.message ?? "")} |`,
     );
   }
   return rows;
@@ -69,8 +73,8 @@ export function renderMarkdown(env: SimulationEnvelopeV1, groupBy: string | null
     lines.push("");
     for (const g of m.groups) {
       const c = g.counts;
-      const tag = c.firing ? ` — ${c.firing} firing` : c.errored ? ` — ${c.errored} errored` : "";
-      lines.push(`<details${g.status === "ok" ? "" : " open"}>`);
+      const tag = c.firing ? ` — ${c.firing} firing` : c.errored ? ` — ${c.errored} unknown` : "";
+      lines.push(`<details${g.status === "fire" ? " open" : ""}>`);
       lines.push(`<summary>${g.label} · ${c.total} resources${tag}</summary>`);
       lines.push("");
       lines.push(...resourceRowsMd(g.resources));

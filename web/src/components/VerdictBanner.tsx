@@ -19,7 +19,7 @@ export function VerdictBanner({ env }: { env: SimulationEnvelope }) {
         <span className="chip fire">firing <b>{s.firingResources}</b></span>
         <span className="chip ok">healthy <b>{s.healthyResources}</b></span>
         <span className="chip">no data <b>{s.noDataResources}</b></span>
-        <span className="chip warn">errored <b>{s.erroredResources}</b></span>
+        <span className="chip">unknown <b>{s.erroredResources}</b></span>
       </div>
       {env.diagnostics.length > 0 && (
         <ul>

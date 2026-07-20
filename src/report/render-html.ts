@@ -25,7 +25,14 @@ const STATUS_CLASS: Record<ResourceStatus, string> = {
   firing: "fire",
   healthy: "ok",
   no_data: "muted",
-  error: "warn",
+  error: "muted",
+};
+
+const STATUS_LABEL: Record<ResourceStatus, string> = {
+  firing: "firing",
+  healthy: "healthy",
+  no_data: "no data",
+  error: "unknown",
 };
 
 function summaryChips(m: ReportModel): string {
@@ -37,7 +44,7 @@ function summaryChips(m: ReportModel): string {
     chip("firing", c.firingResources, "fire"),
     chip("healthy", c.healthyResources, "ok"),
     chip("no data", c.noDataResources, "muted"),
-    chip("errored", c.erroredResources, "warn"),
+    chip("unknown", c.erroredResources, "muted"),
   ].join(" ");
 }
 
@@ -65,7 +72,7 @@ function resourceRows(resources: ReportModel["resources"]): string {
   return resources
     .map(
       (r) => `<tr>
-      <td><span class="badge ${STATUS_CLASS[r.status]}">${esc(r.status)}</span></td>
+      <td><span class="badge ${STATUS_CLASS[r.status]}">${esc(STATUS_LABEL[r.status])}</span></td>
       <td class="mono">${esc(dims(r.key))}</td>
       <td>${r.severity === null ? "" : esc(String(r.severity))}</td>
       <td>${esc(String(r.firingCount))}</td>
@@ -80,17 +87,17 @@ function resourceTable(resources: ReportModel["resources"]): string {
     <tbody>${resourceRows(resources)}</tbody></table>`;
 }
 
-const GROUP_BADGE: Record<ResourceGroup["status"], string> = {
-  fire: "firing",
-  warn: "attention",
-  ok: "healthy",
+const GROUP_BADGE: Record<ResourceGroup["status"], { label: string; cls: string }> = {
+  fire: { label: "firing", cls: "fire" },
+  unknown: { label: "unknown", cls: "muted" },
+  ok: { label: "healthy", cls: "ok" },
 };
 
 function groupSummaryText(g: ResourceGroup): string {
   const c = g.counts;
   const bits = [`${c.total} resources`];
   if (c.firing) bits.push(`${c.firing} firing`);
-  if (c.errored) bits.push(`${c.errored} errored`);
+  if (c.errored) bits.push(`${c.errored} unknown`);
   if (c.noData) bits.push(`${c.noData} no-data`);
   return bits.join(" · ");
 }
@@ -98,10 +105,11 @@ function groupSummaryText(g: ResourceGroup): string {
 function groupsSection(m: ReportModel): string {
   return m.groups
     .map((g) => {
-      const open = g.status === "ok" ? "" : " open";
+      const open = g.status === "fire" ? " open" : "";
+      const badge = GROUP_BADGE[g.status];
       return `<details class="group ${g.status}"${open}>
       <summary>
-        <span class="badge ${g.status}">${GROUP_BADGE[g.status]}</span>
+        <span class="badge ${badge.cls}">${badge.label}</span>
         <span class="gkey">${esc(g.dimension)} = <b>${esc(g.value)}</b></span>
         <span class="muted gcount">${esc(groupSummaryText(g))}</span>
       </summary>

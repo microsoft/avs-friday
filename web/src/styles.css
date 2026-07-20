@@ -51,7 +51,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: v
 
 .group { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; overflow: hidden; }
 .group.fire { border-color: var(--fire); }
-.group.warn { border-color: var(--warn); }
+.group.unknown { border-color: var(--line); }
 .group > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; align-items: center; gap: 10px; user-select: none; }
 .group > summary::-webkit-details-marker { display: none; }
 .group > summary::before { content: "▸"; color: var(--muted); font-size: 11px; transition: transform .1s; }

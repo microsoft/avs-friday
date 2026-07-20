@@ -16,15 +16,24 @@ export const STATUS_CLASS: Record<ResourceStatus, string> = {
   firing: "fire",
   healthy: "ok",
   no_data: "muted",
-  error: "warn",
+  error: "muted",
+};
+
+export const STATUS_LABEL: Record<ResourceStatus, string> = {
+  firing: "firing",
+  healthy: "healthy",
+  no_data: "no data",
+  error: "unknown",
 };
 
 const STATUS_RANK: Record<ResourceStatus, number> = { firing: 0, error: 1, no_data: 2, healthy: 3 };
 
+export type GroupStatus = "fire" | "unknown" | "ok";
+
 export interface ResourceGroup {
   dimension: string;
   value: string;
-  status: "fire" | "warn" | "ok";
+  status: GroupStatus;
   counts: { total: number; firing: number; healthy: number; noData: number; errored: number };
   resources: ResourceResult[];
 }
@@ -58,13 +67,13 @@ export function buildGroups(resources: ResourceResult[], groupBy: string | null)
       noData: bucket.filter((r) => r.status === "no_data").length,
       errored: bucket.filter((r) => r.status === "error").length,
     };
-    const status = counts.firing > 0 ? "fire" : counts.errored > 0 || counts.noData > 0 ? "warn" : "ok";
+    const status: GroupStatus = counts.firing > 0 ? "fire" : counts.errored > 0 || counts.noData > 0 ? "unknown" : "ok";
     const sorted = [...bucket].sort((a, b) =>
       STATUS_RANK[a.status] === STATUS_RANK[b.status] ? a.key.localeCompare(b.key) : STATUS_RANK[a.status] - STATUS_RANK[b.status],
     );
     groups.push({ dimension: groupBy, value, status, counts, resources: sorted });
   }
-  const rank = { fire: 0, warn: 1, ok: 2 } as const;
+  const rank: Record<GroupStatus, number> = { fire: 0, unknown: 1, ok: 2 };
   return groups.sort((a, b) => (rank[a.status] === rank[b.status] ? a.value.localeCompare(b.value) : rank[a.status] - rank[b.status]));
 }
 

@@ -1,5 +1,5 @@
 import type { ResourceResult } from "../types.js";
-import { buildGroups, dimsLabel, groupDimensionFor, STATUS_CLASS, type ResourceGroup } from "../view.js";
+import { buildGroups, dimsLabel, groupDimensionFor, STATUS_CLASS, STATUS_LABEL, type ResourceGroup } from "../view.js";
 
 function ResourceTable({ resources }: { resources: ResourceResult[] }) {
   return (
@@ -16,7 +16,7 @@ function ResourceTable({ resources }: { resources: ResourceResult[] }) {
       <tbody>
         {resources.map((r) => (
           <tr key={r.key}>
-            <td><span className={`badge ${STATUS_CLASS[r.status]}`}>{r.status}</span></td>
+            <td><span className={`badge ${STATUS_CLASS[r.status]}`}>{STATUS_LABEL[r.status]}</span></td>
             <td className="mono">{dimsLabel(r.key)}</td>
             <td>{r.severity ?? ""}</td>
             <td>{r.firingCount}</td>
@@ -28,17 +28,23 @@ function ResourceTable({ resources }: { resources: ResourceResult[] }) {
   );
 }
 
+const GROUP_BADGE: Record<ResourceGroup["status"], { label: string; cls: string }> = {
+  fire: { label: "firing", cls: "fire" },
+  unknown: { label: "unknown", cls: "muted" },
+  ok: { label: "healthy", cls: "ok" },
+};
+
 function Group({ group }: { group: ResourceGroup }) {
   const c = group.counts;
   const bits = [`${c.total} resources`];
   if (c.firing) bits.push(`${c.firing} firing`);
-  if (c.errored) bits.push(`${c.errored} errored`);
+  if (c.errored) bits.push(`${c.errored} unknown`);
   if (c.noData) bits.push(`${c.noData} no-data`);
-  const badge = group.status === "fire" ? "firing" : group.status === "warn" ? "attention" : "healthy";
+  const badge = GROUP_BADGE[group.status];
   return (
-    <details className={`group ${group.status}`} open={group.status !== "ok"}>
+    <details className={`group ${group.status}`} open={group.status === "fire"}>
       <summary>
-        <span className={`badge ${group.status}`}>{badge}</span>
+        <span className={`badge ${badge.cls}`}>{badge.label}</span>
         <span>{group.dimension} = <b>{group.value}</b></span>
         <span className="gcount">{bits.join(" · ")}</span>
       </summary>

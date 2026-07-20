@@ -31,7 +31,7 @@ export interface ReportModel {
   diagnostics: string[];
 }
 
-export type GroupStatus = "fire" | "warn" | "ok";
+export type GroupStatus = "fire" | "unknown" | "ok";
 
 export interface GroupCounts {
   total: number;
@@ -63,7 +63,7 @@ const STATUS_RANK: Record<ResourceResult["status"], number> = {
   healthy: 3,
 };
 
-const GROUP_RANK: Record<GroupStatus, number> = { fire: 0, warn: 1, ok: 2 };
+const GROUP_RANK: Record<GroupStatus, number> = { fire: 0, unknown: 1, ok: 2 };
 
 function trustBannerFor(env: SimulationEnvelopeV1): string | null {
   if (env.executionStatus === "failed") {
@@ -95,7 +95,7 @@ function countGroup(resources: ResourceResult[]): GroupCounts {
 
 function groupStatus(counts: GroupCounts): GroupStatus {
   if (counts.firing > 0) return "fire";
-  if (counts.errored > 0 || counts.noData > 0) return "warn";
+  if (counts.errored > 0 || counts.noData > 0) return "unknown";
   return "ok";
 }
 
