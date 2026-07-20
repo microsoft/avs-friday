@@ -25,6 +25,10 @@ function gitStub(map: Record<string, string>): GitDeps {
     repoPath: "/repo",
     runGit: async (args) => {
       const key = args.join(" ");
+      // resolveRef: bare "main" resolves; anything else fails.
+      if (args[0] === "rev-parse") {
+        return /(^| )main\^\{commit\}$/.test(key) ? ok("sha-main") : err("invalid object name");
+      }
       const hit = Object.entries(map).find(([k]) => key.startsWith(k));
       return hit ? ok(hit[1]) : err(`no stub for: ${key}`);
     },
@@ -62,6 +66,24 @@ describe("readMonitorAtRef", () => {
   it("reads and parses a monitor JSON at a ref", async () => {
     const deps = gitStub({ [`show main:MonitorsV2/${guid}.json`]: monitorA });
     const r = await readMonitorAtRef("main", guid, deps);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.name).toBe("Alpha");
+  });
+
+  it("resolves a remote-only branch via origin/ before reading", async () => {
+    const deps: GitDeps = {
+      repoPath: "/repo",
+      runGit: async (args) => {
+        const key = args.join(" ");
+        if (args[0] === "rev-parse") {
+          // bare name fails (remote-only branch), origin/ resolves
+          return key.includes("origin/feature-x^{commit}") ? ok("sha-x") : err("invalid object name");
+        }
+        if (key.startsWith(`show origin/feature-x:MonitorsV2/${guid}.json`)) return ok(monitorA);
+        return err(`no stub for: ${key}`);
+      },
+    };
+    const r = await readMonitorAtRef("feature-x", guid, deps);
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.value.name).toBe("Alpha");
   });

@@ -79,6 +79,24 @@ export async function listBranches(deps: GitDeps = {}): Promise<Result<BranchLis
   });
 }
 
+/**
+ * Resolve a display branch name to a ref `git show` accepts. Branches shown in
+ * the UI have the `origin/` prefix stripped, so a remote-only branch must be
+ * looked up as `origin/<ref>`. Tries the bare ref (local branch / tag / sha)
+ * first, then `origin/<ref>`.
+ */
+async function resolveRef(
+  ref: string,
+  repoPath: string,
+  runGit: (args: string[], cwd: string) => Promise<Result<string, string>>,
+): Promise<Result<string, string>> {
+  for (const candidate of [ref, `origin/${ref}`]) {
+    const r = await runGit(["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], repoPath);
+    if (r.ok && r.value.trim().length > 0) return ok(candidate);
+  }
+  return err(`ref "${ref}" not found locally or on origin`);
+}
+
 export async function readMonitorAtRef(
   ref: string,
   guid: string,
@@ -90,7 +108,10 @@ export async function readMonitorAtRef(
   if (!repo.ok) return repo;
   const runGit = deps.runGit ?? defaultRunGit;
 
-  const res = await runGit(["show", `${ref}:MonitorsV2/${guid}.json`], repo.value);
+  const resolved = await resolveRef(ref, repo.value, runGit);
+  if (!resolved.ok) return err(`monitor ${guid} not found: ${resolved.error}`);
+
+  const res = await runGit(["show", `${resolved.value}:MonitorsV2/${guid}.json`], repo.value);
   if (!res.ok) return err(`monitor ${guid} not found at ${ref}: ${res.error}`);
   return parseMonitorJson(res.value);
 }
@@ -104,7 +125,10 @@ export async function listMonitorsAtRef(
   if (!repo.ok) return repo;
   const runGit = deps.runGit ?? defaultRunGit;
 
-  const listRes = await runGit(["ls-tree", "--name-only", ref, "MonitorsV2/"], repo.value);
+  const resolved = await resolveRef(ref, repo.value, runGit);
+  if (!resolved.ok) return err(`cannot list monitors: ${resolved.error}`);
+
+  const listRes = await runGit(["ls-tree", "--name-only", resolved.value, "MonitorsV2/"], repo.value);
   if (!listRes.ok) return err(`cannot list monitors at ${ref}: ${listRes.error}`);
 
   const monitors: MonitorRef[] = [];
