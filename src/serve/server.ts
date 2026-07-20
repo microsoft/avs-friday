@@ -139,13 +139,17 @@ async function serveStatic(pathname: string, res: ServerResponse, webDir: string
     const info = await stat(full);
     const target = info.isDirectory() ? join(full, "index.html") : full;
     const data = await readFile(target);
-    res.writeHead(200, { "Content-Type": contentTypeFor(target) });
+    const type = contentTypeFor(target);
+    const headers: Record<string, string> = { "Content-Type": type };
+    // Never cache the HTML shell, so a rebuilt SPA is always picked up.
+    if (type.startsWith("text/html")) headers["Cache-Control"] = "no-store";
+    res.writeHead(200, headers);
     res.end(data);
   } catch {
     // SPA fallback: serve index.html for unknown non-file routes.
     try {
       const data = await readFile(join(webDir, "index.html"));
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       res.end(data);
     } catch {
       sendJson(res, 404, { error: "not found" });
