@@ -12,7 +12,7 @@ import { keyFromPairs, keyFromRecord } from "../util/dimension-key.js";
 export interface AcquisitionReport {
   requestedCombinations: number;
   batchErrors: string[];
-  failedCombinations: Array<Record<string, string>>;
+  failedCombinations: Array<{ combination: Record<string, string>; reason: string }>;
 }
 
 export interface CollectedPreview {
@@ -212,10 +212,11 @@ export class PreviewClient {
     const perBatch = await mapWithConcurrency(batches, this.concurrency, async (batch) => {
       const out: CombinationResult[] = [];
       const errors = new Set<string>();
-      await this.evaluateWithSplit(req, batch, out, errors);
+      const failed: Array<{ combination: Record<string, string>; reason: string }> = [];
+      await this.evaluateWithSplit(req, batch, out, errors, failed);
       done += batch.length;
       this.onProgress?.({ kind: "batch", done, total: combos.value.length });
-      return { out, errors };
+      return { out, errors, failed };
     });
 
     const merged = perBatch.flatMap((b) => b.out);
@@ -223,7 +224,15 @@ export class PreviewClient {
     for (const b of perBatch) for (const e of b.errors) errorSet.add(e);
 
     const evaluated = new Set(merged.map((cr) => keyFromPairs(cr.dimensionCombination)));
-    const failedCombinations = combos.value.filter((c) => !evaluated.has(keyFromRecord(c)));
+    const reasonByKey = new Map<string, string>();
+    for (const b of perBatch) for (const f of b.failed) reasonByKey.set(keyFromRecord(f.combination), f.reason);
+
+    const failedCombinations = combos.value
+      .filter((c) => !evaluated.has(keyFromRecord(c)))
+      .map((c) => ({
+        combination: c,
+        reason: reasonByKey.get(keyFromRecord(c)) ?? "not returned by Geneva in the preview response",
+      }));
 
     return ok({
       batch: { combinationResult: merged },
@@ -238,14 +247,16 @@ export class PreviewClient {
   /**
    * Evaluate a group. ONLY the genuine per-partition "too many series" cap is
    * isolated by halving — any other failure (throttle, timeout, auth, server)
-   * is recorded without subdividing, so a throttle is never amplified into more
-   * calls.
+   * is recorded once without subdividing, so a throttle is never amplified into
+   * more calls. Every combination in a terminally-failed group is recorded with
+   * the batch failure reason.
    */
   private async evaluateWithSplit(
     req: CollectRequest,
     group: Array<Record<string, string>>,
     out: CombinationResult[],
     errors: Set<string>,
+    failed: Array<{ combination: Record<string, string>; reason: string }>,
   ): Promise<void> {
     const result = await this.evaluateBatch(req, group);
     if (result.ok) {
@@ -254,11 +265,12 @@ export class PreviewClient {
     }
     if (result.error.kind === "too_many_series" && group.length > 1) {
       const mid = Math.ceil(group.length / 2);
-      await this.evaluateWithSplit(req, group.slice(0, mid), out, errors);
-      await this.evaluateWithSplit(req, group.slice(mid), out, errors);
+      await this.evaluateWithSplit(req, group.slice(0, mid), out, errors, failed);
+      await this.evaluateWithSplit(req, group.slice(mid), out, errors, failed);
       return;
     }
     errors.add(result.error.message);
+    for (const combination of group) failed.push({ combination, reason: result.error.message });
   }
 
   /** POST with token-refresh on stale auth and bounded backoff on 429 throttle. */

@@ -78,8 +78,8 @@ describe("envelopeFromPreview", () => {
           requestedCombinations: 5,
           batchErrors: ["query_error 500: Array dimensions exceeded supported range"],
           failedCombinations: [
-            { SddcID: "missing-1", location: "eastus" },
-            { SddcID: "missing-2", location: "westus" },
+            { combination: { SddcID: "missing-1", location: "eastus" }, reason: "timeout after 120s — Geneva is slow or throttling; retry shortly" },
+            { combination: { SddcID: "missing-2", location: "westus" }, reason: "timeout after 120s — Geneva is slow or throttling; retry shortly" },
           ],
         },
       }),
@@ -90,6 +90,7 @@ describe("envelopeFromPreview", () => {
     expect(env.executionStatus).toBe("partial");
     expect(env.verdict).toBe("would_not_fire");
     expect(env.resources.filter((r) => r.status === "error")).toHaveLength(2);
+    expect(env.resources.find((r) => r.status === "error")?.message).toContain("timeout after 120s");
   });
 
   it("maps a violation to would_fire with a decision trace and severity", () => {

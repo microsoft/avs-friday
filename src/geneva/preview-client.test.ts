@@ -103,6 +103,8 @@ describe("PreviewClient.collect", () => {
     // One batch of 3 fails once — it must not subdivide into more calls.
     expect(previewCalls).toBe(1);
     expect(r.value.acquisition.failedCombinations).toHaveLength(3);
+    // Each failed resource carries the real batch reason, not a generic string.
+    expect(r.value.acquisition.failedCombinations[0]!.reason).toContain("query_error 500");
   });
 
   it("does NOT split on a 429 throttle and backs off instead", async () => {

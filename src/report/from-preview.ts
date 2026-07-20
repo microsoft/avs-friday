@@ -151,14 +151,14 @@ function deriveStatusAndVerdict(
   return { executionStatus: degraded ? "partial" : "complete", verdict };
 }
 
-function failedResource(record: Record<string, string>): ResourceResult {
+function failedResource(entry: { combination: Record<string, string>; reason: string }): ResourceResult {
   return {
-    key: keyFromRecord(record),
-    dimensions: record,
+    key: keyFromRecord(entry.combination),
+    dimensions: entry.combination,
     status: "error",
     severity: null,
     firingCount: 0,
-    message: "evaluation failed — Geneva returned an error for this resource",
+    message: `not evaluated — ${entry.reason}`,
   };
 }
 
@@ -175,7 +175,7 @@ export function envelopeFromPreview(
 
   const evaluatedKeys = new Set(evaluated.map((r) => r.key));
   const failed = ctx.acquisition.failedCombinations
-    .filter((c) => !evaluatedKeys.has(keyFromRecord(c)))
+    .filter((e) => !evaluatedKeys.has(keyFromRecord(e.combination)))
     .map(failedResource);
   const resources = [...evaluated, ...failed];
 
