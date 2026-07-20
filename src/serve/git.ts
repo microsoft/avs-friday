@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok, err, type Result } from "../util/result.js";
+import { monitorGitPath } from "../config.js";
 
 /**
  * Validated git access to the monitor repo. Every ref from a client is checked
@@ -45,10 +46,9 @@ function defaultRunGit(args: string[], cwd: string): Promise<Result<string, stri
 }
 
 function repoOrErr(deps: GitDeps): Result<string, string> {
-  const env = process.env;
-  const repo = deps.repoPath ?? env.GENEVA_GIT_REPO_PATH ?? env.GENEVA_REPO_PATH;
+  const repo = deps.repoPath ?? monitorGitPath();
   if (!repo) {
-    return err("GENEVA_GIT_REPO_PATH is not set; branch and ref features need a monitor git clone");
+    return err("GENEVA_REPO_PATH is not set; branch and ref features need a monitor repo clone");
   }
   return ok(repo);
 }

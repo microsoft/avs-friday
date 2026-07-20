@@ -10,6 +10,7 @@ import { resolveAuth as defaultResolveAuth, resolveHomeStamp as defaultResolveHo
 import { runSimulation, type SimulationDeps } from "../report/simulate.js";
 import { compareEnvelopes, type ComparisonV1 } from "../report/compare.js";
 import { parseTimeRange } from "../util/time.js";
+import { monitorListPath } from "../config.js";
 import type { SimulationEnvelopeV1 } from "../report/envelope.js";
 import { ok, err, isErr, type Result } from "../util/result.js";
 
@@ -62,7 +63,7 @@ export async function handleHealth(deps: ApiDeps = {}): Promise<HealthReport> {
   const env = deps.env ?? process.env;
   const resolveAuth = deps.resolveAuth ?? defaultResolveAuth;
   const resolveHomeStamp = deps.resolveHomeStamp ?? defaultResolveHomeStamp;
-  const repoPath = env.GENEVA_GIT_REPO_PATH ?? env.GENEVA_REPO_PATH ?? null;
+  const repoPath = monitorListPath(env) ?? null;
 
   const auth = await resolveAuth();
   if (isErr(auth)) {
@@ -87,7 +88,7 @@ export async function handleMonitors(
   deps: ApiDeps = {},
 ): Promise<Result<{ monitors: MonitorRef[] }, string>> {
   const env = deps.env ?? process.env;
-  const repoPath = env.GENEVA_REPO_PATH ?? env.GENEVA_GIT_REPO_PATH;
+  const repoPath = monitorListPath(env);
   if (!repoPath) return err("GENEVA_REPO_PATH is not set; cannot list monitors");
   const listFromDisk = deps.listMonitorsFromDisk ?? defaultListMonitorsFromDisk;
   const resolved = await listFromDisk(repoPath);
@@ -170,7 +171,7 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function resolveGuid(monitor: string, deps: ApiDeps): Promise<Result<string, string>> {
   if (GUID.test(monitor)) return ok(monitor);
   const env = deps.env ?? process.env;
-  const repoPath = env.GENEVA_REPO_PATH ?? env.GENEVA_GIT_REPO_PATH;
+  const repoPath = monitorListPath(env);
   if (!repoPath) return err(`"${monitor}" is not a guid and GENEVA_REPO_PATH is unset`);
   const listFromDisk = deps.listMonitorsFromDisk ?? defaultListMonitorsFromDisk;
   const list = await listFromDisk(repoPath);

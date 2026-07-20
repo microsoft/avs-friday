@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveAuth as defaultResolveAuth, resolveHomeStamp as defaultResolveHomeStamp } from "../geneva/auth.js";
 import { isOk } from "../util/result.js";
+import { monitorListPath } from "../config.js";
 
 export interface DoctorCheck {
   name: string;
@@ -57,7 +58,7 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorReport> {
     checks.push({ name: "geneva-reachable", ok: false, detail: "skipped: no auth" });
   }
 
-  const repo = env.GENEVA_REPO_PATH;
+  const repo = monitorListPath(env);
   const repoOk = repo ? await existsFn(join(repo, "MonitorsV2")) : false;
   checks.push({
     name: "monitor-repo",

@@ -51,9 +51,13 @@ old Spire simulate page on the new preview backend:
 
 It needs two env vars (same names Spire uses):
 
-- `GENEVA_REPO_PATH` — a checkout that contains `MonitorsV2/*.json` (for the monitor list).
-- `GENEVA_GIT_REPO_PATH` — the monitor **git** clone (for branches + reading a monitor at a ref).
-  Falls back to `GENEVA_REPO_PATH` when unset.
+It needs one env var pointing at a **clone of the monitor repo**
+(`Azure-Dedicated-AVS-Geneva-SkyLinkPROD`) — that clone has both the git branches
+and the `MonitorsV2/*.json` files:
+
+- `GENEVA_REPO_PATH` — the monitor repo clone. This one variable is all you need.
+- `GENEVA_GIT_REPO_PATH` — optional override, only if your git clone lives in a
+  different folder than the JSON files. Defaults to `GENEVA_REPO_PATH` when unset.
 
 Secrets never reach the browser: auth stays server-side; the page only receives
 simulation envelopes.

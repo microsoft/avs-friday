@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ok, err, type Result } from "../util/result.js";
+import { monitorListPath } from "../config.js";
 
 export interface LoadedMonitor {
   raw: Record<string, unknown>;
@@ -78,7 +79,7 @@ export async function loadMonitor(
     return parseMonitor(await readFileFn(spec), spec);
   }
 
-  const repo = env.GENEVA_REPO_PATH;
+  const repo = monitorListPath(env);
   if (GUID.test(spec)) {
     if (!repo) return err("GENEVA_REPO_PATH is not set; cannot resolve a monitor by guid");
     const path = join(repo, "MonitorsV2", `${spec}.json`);
