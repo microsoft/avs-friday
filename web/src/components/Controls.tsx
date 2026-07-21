@@ -18,8 +18,11 @@ export interface ControlsProps {
   state: ControlsState;
   branches: BranchList | null;
   loading: boolean;
+  resyncing: boolean;
+  refreshKey: number;
   onChange: (patch: Partial<ControlsState>) => void;
   onRun: () => void;
+  onResync: () => void;
 }
 
 function branchOptions(branches: BranchList | null): Option[] {
@@ -29,7 +32,7 @@ function branchOptions(branches: BranchList | null): Option[] {
   return [...feature, ...main];
 }
 
-export function Controls({ state, branches, loading, onChange, onRun }: ControlsProps) {
+export function Controls({ state, branches, loading, resyncing, refreshKey, onChange, onRun, onResync }: ControlsProps) {
   const [monitors, setMonitors] = useState<MonitorRef[]>([]);
   const [monitorsLoading, setMonitorsLoading] = useState(false);
   const monitorRef = state.mode === "single" ? state.ref : state.baseRef;
@@ -52,7 +55,7 @@ export function Controls({ state, branches, loading, onChange, onRun }: Controls
     return () => {
       cancelled = true;
     };
-  }, [monitorRef]);
+  }, [monitorRef, refreshKey]);
 
   const monitorOptions: Option[] = monitors
     .map((m) => ({ value: m.id, label: m.name }))
@@ -110,6 +113,15 @@ export function Controls({ state, branches, loading, onChange, onRun }: Controls
 
       <button className="run" disabled={loading || !state.monitor} onClick={onRun}>
         {loading ? "Running…" : state.mode === "compare" ? "Compare" : "Run Simulation"}
+      </button>
+
+      <button
+        className="resync"
+        disabled={resyncing}
+        onClick={onResync}
+        title="Fetch new branches and monitors from the repo"
+      >
+        {resyncing ? "Resyncing…" : "Resync monitors"}
       </button>
     </div>
   );

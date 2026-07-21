@@ -3,8 +3,10 @@ import {
   listBranches as defaultListBranches,
   readMonitorAtRef as defaultReadMonitorAtRef,
   listMonitorsFromDisk as defaultListMonitorsFromDisk,
+  resyncRepo as defaultResyncRepo,
   type BranchList,
   type MonitorRef,
+  type ResyncResult,
 } from "./git.js";
 import { resolveAuth as defaultResolveAuth, resolveHomeStamp as defaultResolveHomeStamp } from "../geneva/auth.js";
 import { runSimulation, type SimulationDeps } from "../report/simulate.js";
@@ -32,6 +34,7 @@ export interface ApiDeps {
   listBranches?: typeof defaultListBranches;
   readMonitorAtRef?: typeof defaultReadMonitorAtRef;
   listMonitorsFromDisk?: typeof defaultListMonitorsFromDisk;
+  resyncRepo?: typeof defaultResyncRepo;
   resolveAuth?: typeof defaultResolveAuth;
   resolveHomeStamp?: typeof defaultResolveHomeStamp;
   simulationDeps?: SimulationDeps;
@@ -81,6 +84,11 @@ export async function handleHealth(deps: ApiDeps = {}): Promise<HealthReport> {
 export async function handleBranches(deps: ApiDeps = {}): Promise<Result<BranchList, string>> {
   const listBranches = deps.listBranches ?? defaultListBranches;
   return listBranches();
+}
+
+export async function handleResync(deps: ApiDeps = {}): Promise<Result<ResyncResult, string>> {
+  const resync = deps.resyncRepo ?? defaultResyncRepo;
+  return resync();
 }
 
 export async function handleMonitors(

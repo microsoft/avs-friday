@@ -112,4 +112,11 @@ export interface Health {
   detail: string;
 }
 
+export interface ResyncResult {
+  fetched: boolean;
+  pulled: boolean;
+  branchCount: number;
+  message: string;
+}
+
 export type TimeRange = "1h" | "6h" | "12h" | "24h";

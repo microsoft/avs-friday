@@ -45,6 +45,17 @@ describe("routeApi", () => {
     expect((r.body as { monitors: unknown[] }).monitors).toHaveLength(1);
   });
 
+  it("routes POST /api/resync", async () => {
+    const d: ApiDeps = {
+      ...deps,
+      resyncRepo: async () =>
+        ok({ fetched: true, pulled: true, branchCount: 2, message: "Resynced 2 branches; monitor list up to date." }),
+    };
+    const r = await routeApi("POST", "/api/resync", new URLSearchParams(), {}, d);
+    expect(r.status).toBe(200);
+    expect((r.body as { branchCount: number }).branchCount).toBe(2);
+  });
+
   it("maps a handler error to 400", async () => {
     const bad: ApiDeps = { listBranches: async () => ({ ok: false, error: "no repo" }) };
     const r = await routeApi("GET", "/api/branches", new URLSearchParams(), {}, bad);

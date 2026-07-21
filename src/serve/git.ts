@@ -14,7 +14,7 @@ const REF_PATTERN = /^[A-Za-z0-9._/-]{1,200}$/;
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface GitDeps {
-  runGit?: (args: string[], cwd: string) => Promise<Result<string, string>>;
+  runGit?: (args: string[], cwd: string, timeoutMs?: number) => Promise<Result<string, string>>;
   repoPath?: string | undefined;
 }
 
@@ -29,6 +29,13 @@ export interface MonitorRef {
   name: string;
 }
 
+export interface ResyncResult {
+  fetched: boolean;
+  pulled: boolean;
+  branchCount: number;
+  message: string;
+}
+
 export function isSafeRef(ref: string): boolean {
   if (!REF_PATTERN.test(ref)) return false;
   if (ref.includes("..")) return false;
@@ -36,9 +43,9 @@ export function isSafeRef(ref: string): boolean {
   return true;
 }
 
-function defaultRunGit(args: string[], cwd: string): Promise<Result<string, string>> {
+function defaultRunGit(args: string[], cwd: string, timeoutMs = 10_000): Promise<Result<string, string>> {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout: 10_000, windowsHide: true }, (error, stdout) => {
+    execFile("git", args, { cwd, timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
       if (error) return resolve(err(error.message));
       resolve(ok(stdout));
     });
@@ -77,6 +84,35 @@ export async function listBranches(deps: GitDeps = {}): Promise<Result<BranchLis
     branches: all.filter((b) => !b.startsWith("monitor-hub/")),
     featureBranches: all.filter((b) => b.startsWith("monitor-hub/")),
   });
+}
+
+const NETWORK_GIT_TIMEOUT_MS = 120_000;
+
+/**
+ * Refresh the monitor repo so the UI sees new work: fetch every remote branch
+ * and prune deleted ones, then best-effort fast-forward the working tree so the
+ * on-disk monitor list reflects the latest default branch. A non-fast-forward
+ * or dirty tree is reported, never forced — the fetch alone already refreshes
+ * the branch list, and each monitor is still read at its exact ref on a run.
+ */
+export async function resyncRepo(deps: GitDeps = {}): Promise<Result<ResyncResult, string>> {
+  const repo = repoOrErr(deps);
+  if (!repo.ok) return repo;
+  const runGit = deps.runGit ?? defaultRunGit;
+
+  const fetched = await runGit(["fetch", "--all", "--prune"], repo.value, NETWORK_GIT_TIMEOUT_MS);
+  if (!fetched.ok) return err(`git fetch failed: ${firstLine(fetched.error)}`);
+
+  const pull = await runGit(["pull", "--ff-only"], repo.value, NETWORK_GIT_TIMEOUT_MS);
+
+  const list = await listBranches(deps);
+  const branchCount = list.ok ? list.value.branches.length + list.value.featureBranches.length : 0;
+
+  const message = pull.ok
+    ? `Resynced ${branchCount} branches; monitor list up to date.`
+    : `Fetched ${branchCount} branches. Working tree left as-is (${firstLine(pull.error)}).`;
+
+  return ok({ fetched: true, pulled: pull.ok, branchCount, message });
 }
 
 /**
@@ -187,6 +223,10 @@ function parseMonitorJson(text: string): Result<Record<string, unknown>, string>
 
 function splitLines(s: string): string[] {
   return s.split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+function firstLine(s: string): string {
+  return s.split("\n")[0]?.trim() ?? s;
 }
 
 function strOr(v: unknown, fallback: string): string {

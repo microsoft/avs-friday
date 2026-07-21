@@ -21,6 +21,9 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [envelope, setEnvelope] = useState<SimulationEnvelope | null>(null);
   const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [resyncing, setResyncing] = useState(false);
+  const [resyncMsg, setResyncMsg] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth(null));
@@ -66,12 +69,39 @@ export function App() {
     }
   }
 
+  async function resync() {
+    setResyncing(true);
+    setResyncMsg(null);
+    setError(null);
+    try {
+      const r = await api.resync();
+      const b = await api.branches();
+      setBranches(b);
+      setRefreshKey((k) => k + 1);
+      setResyncMsg(r.message);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setResyncing(false);
+    }
+  }
+
   return (
     <div className="wrap">
       <h1>FRIDAY — Simulate</h1>
       <p className="sub">Test a Geneva V2 monitor against real data via Geneva's own preview engine.</p>
 
-      <Controls state={state} branches={branches} loading={loading} onChange={patch} onRun={run} />
+      <Controls
+        state={state}
+        branches={branches}
+        loading={loading}
+        resyncing={resyncing}
+        refreshKey={refreshKey}
+        onChange={patch}
+        onRun={run}
+        onResync={resync}
+      />
+      {resyncMsg && <p className="resync-msg">{resyncMsg}</p>}
 
       {error && <div className="error">error: {error}</div>}
       {loading && <p className="spinner">Querying Geneva's preview engine… (large monitors take up to a couple of minutes)</p>}

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { isSafeRef, listBranches, readMonitorAtRef, listMonitorsAtRef, type GitDeps } from "./git.js";
-import { ok, err } from "../util/result.js";
+import { isSafeRef, listBranches, readMonitorAtRef, listMonitorsAtRef, resyncRepo, type GitDeps } from "./git.js";
+import { ok, err, type Result } from "../util/result.js";
 
 describe("isSafeRef", () => {
   it("accepts normal branch and commit refs", () => {
@@ -118,6 +118,51 @@ describe("listMonitorsAtRef", () => {
 
   it("rejects an unsafe ref", async () => {
     const r = await listMonitorsAtRef("$(evil)", { repoPath: "/repo", runGit: async () => ok("") });
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe("resyncRepo", () => {
+  function syncStub(over: { fetch?: Result<string, string>; pull?: Result<string, string> } = {}): GitDeps {
+    return {
+      repoPath: "/repo",
+      runGit: async (args) => {
+        const key = args.join(" ");
+        if (key.startsWith("fetch")) return over.fetch ?? ok("");
+        if (key.startsWith("pull")) return over.pull ?? ok("Already up to date.");
+        if (key === "branch --show-current") return ok("main");
+        if (key.startsWith("branch --format")) return ok("main\nmonitor-hub/x");
+        if (key.startsWith("branch -r")) return ok("origin/main\norigin/release");
+        return err(`no stub: ${key}`);
+      },
+    };
+  }
+
+  it("fetches, fast-forwards, and counts branches", async () => {
+    const r = await resyncRepo(syncStub());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.fetched).toBe(true);
+    expect(r.value.pulled).toBe(true);
+    expect(r.value.branchCount).toBe(3);
+    expect(r.value.message).toContain("3 branches");
+  });
+
+  it("still succeeds when the working tree cannot fast-forward", async () => {
+    const r = await resyncRepo(syncStub({ pull: err("Not possible to fast-forward, aborting.") }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.pulled).toBe(false);
+    expect(r.value.message).toContain("Working tree left as-is");
+  });
+
+  it("fails when the fetch fails", async () => {
+    const r = await resyncRepo(syncStub({ fetch: err("could not resolve host github.com") }));
+    expect(r.ok).toBe(false);
+  });
+
+  it("errors when the repo path is unset", async () => {
+    const r = await resyncRepo({ repoPath: undefined, runGit: async () => ok("") });
     expect(r.ok).toBe(false);
   });
 });

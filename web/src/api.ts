@@ -1,4 +1,4 @@
-import type { BranchList, Comparison, Health, MonitorRef, SimulationEnvelope } from "./types.js";
+import type { BranchList, Comparison, Health, MonitorRef, ResyncResult, SimulationEnvelope } from "./types.js";
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
@@ -27,6 +27,7 @@ export interface WindowInput {
 export const api = {
   health: () => getJson<Health>("/api/health"),
   branches: () => getJson<BranchList>("/api/branches"),
+  resync: () => postJson<ResyncResult>("/api/resync", {}),
   monitors: (ref: string) => getJson<{ monitors: MonitorRef[] }>(`/api/monitors?ref=${encodeURIComponent(ref)}`),
   simulate: (body: { monitor: string; ref?: string } & WindowInput) =>
     postJson<SimulationEnvelope>("/api/simulate", body),

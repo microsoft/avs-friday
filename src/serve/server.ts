@@ -4,6 +4,7 @@ import { join, normalize, extname } from "node:path";
 import {
   handleHealth,
   handleBranches,
+  handleResync,
   handleMonitors,
   handleSimulate,
   handleCompare,
@@ -75,6 +76,9 @@ export async function routeApi(
   }
   if (method === "POST" && pathname === "/api/compare") {
     return unwrap(await handleCompare(asObject(body) as never, deps));
+  }
+  if (method === "POST" && pathname === "/api/resync") {
+    return unwrap(await handleResync(deps));
   }
   return { status: 404, body: { error: `no route for ${method} ${pathname}` } };
 }
