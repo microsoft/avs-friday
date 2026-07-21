@@ -93,10 +93,12 @@ function countGroup(resources: ResourceResult[]): GroupCounts {
   };
 }
 
+// Parent follows the resources that actually evaluated; unknown/no-data never
+// override a firing or healthy signal. Unknown only when nothing evaluated.
 function groupStatus(counts: GroupCounts): GroupStatus {
   if (counts.firing > 0) return "fire";
-  if (counts.errored > 0 || counts.noData > 0) return "unknown";
-  return "ok";
+  if (counts.healthy > 0) return "ok";
+  return "unknown";
 }
 
 /** Pick the grouping dimension: explicit flag, else location, else first key. */

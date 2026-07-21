@@ -67,7 +67,9 @@ export function buildGroups(resources: ResourceResult[], groupBy: string | null)
       noData: bucket.filter((r) => r.status === "no_data").length,
       errored: bucket.filter((r) => r.status === "error").length,
     };
-    const status: GroupStatus = counts.firing > 0 ? "fire" : counts.errored > 0 || counts.noData > 0 ? "unknown" : "ok";
+    // Follows evaluated resources; unknown/no-data never override firing/healthy.
+    const status: GroupStatus =
+      counts.firing > 0 ? "fire" : counts.healthy > 0 ? "ok" : "unknown";
     const sorted = [...bucket].sort((a, b) =>
       STATUS_RANK[a.status] === STATUS_RANK[b.status] ? a.key.localeCompare(b.key) : STATUS_RANK[a.status] - STATUS_RANK[b.status],
     );

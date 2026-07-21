@@ -70,6 +70,23 @@ describe("buildGroups", () => {
     expect(groups[0]!.status).toBe("fire");
   });
 
+  it("stays healthy when evaluated resources are healthy despite unknowns", () => {
+    const groups = buildGroups(resources, "location");
+    const west = groups.find((g) => g.value === "westus")!;
+    expect(west.counts.healthy).toBe(1);
+    expect(west.counts.errored).toBe(1);
+    expect(west.status).toBe("ok");
+  });
+
+  it("is unknown only when nothing in the group evaluated", () => {
+    const allUnknown = [
+      res({ key: "u1", dimensions: { location: "ne" }, status: "error", message: "x" }),
+      res({ key: "u2", dimensions: { location: "ne" }, status: "no_data" }),
+    ];
+    const groups = buildGroups(allUnknown, "location");
+    expect(groups[0]!.status).toBe("unknown");
+  });
+
   it("returns no groups when grouping is disabled", () => {
     expect(buildGroups(resources, null)).toHaveLength(0);
   });

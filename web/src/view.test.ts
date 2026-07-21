@@ -32,4 +32,23 @@ describe("buildGroups", () => {
   it("returns no groups when disabled", () => {
     expect(buildGroups([res({ key: "a" })], null)).toHaveLength(0);
   });
+
+  it("stays healthy when evaluated resources are healthy despite unknowns", () => {
+    const resources = [
+      res({ key: "a", dimensions: { location: "eastus" }, status: "healthy" }),
+      res({ key: "b", dimensions: { location: "eastus" }, status: "error", message: "x" }),
+    ];
+    const groups = buildGroups(resources, "location");
+    expect(groups[0]!.status).toBe("ok");
+  });
+
+  it("is unknown only when nothing in the group evaluated", () => {
+    const resources = [
+      res({ key: "a", dimensions: { location: "eastus" }, status: "error", message: "x" }),
+      res({ key: "b", dimensions: { location: "eastus" }, status: "no_data" }),
+    ];
+    const groups = buildGroups(resources, "location");
+    expect(groups[0]!.status).toBe("unknown");
+  });
+
 });
