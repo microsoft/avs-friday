@@ -90,10 +90,12 @@ const NETWORK_GIT_TIMEOUT_MS = 120_000;
 
 /**
  * Refresh the monitor repo so the UI sees new work: fetch every remote branch
- * and prune deleted ones, then best-effort fast-forward the working tree so the
- * on-disk monitor list reflects the latest default branch. A non-fast-forward
- * or dirty tree is reported, never forced — the fetch alone already refreshes
- * the branch list, and each monitor is still read at its exact ref on a run.
+ * and prune deleted ones, then best-effort fast-forward the checked-out branch
+ * to its origin counterpart so the on-disk monitor list picks up new monitors.
+ * Fast-forward only, never destructive — a dirty tree, detached HEAD, a local-
+ * only branch, or divergence is reported as a normal outcome, not a failure.
+ * The fetch alone already refreshes the branch list, and each monitor is read
+ * at its exact ref on a run regardless of what is checked out.
  */
 export async function resyncRepo(deps: GitDeps = {}): Promise<Result<ResyncResult, string>> {
   const repo = repoOrErr(deps);
@@ -103,16 +105,47 @@ export async function resyncRepo(deps: GitDeps = {}): Promise<Result<ResyncResul
   const fetched = await runGit(["fetch", "--all", "--prune"], repo.value, NETWORK_GIT_TIMEOUT_MS);
   if (!fetched.ok) return err(`git fetch failed: ${firstLine(fetched.error)}`);
 
-  const pull = await runGit(["pull", "--ff-only"], repo.value, NETWORK_GIT_TIMEOUT_MS);
+  const advance = await advanceWorkingTree(repo.value, runGit);
 
   const list = await listBranches(deps);
   const branchCount = list.ok ? list.value.branches.length + list.value.featureBranches.length : 0;
 
-  const message = pull.ok
-    ? `Resynced ${branchCount} branches; monitor list up to date.`
-    : `Fetched ${branchCount} branches. Working tree left as-is (${firstLine(pull.error)}).`;
+  const message = advance.pulled
+    ? `Resynced ${branchCount} branches; ${advance.detail}`
+    : `Fetched ${branchCount} branches. ${advance.detail}`;
 
-  return ok({ fetched: true, pulled: pull.ok, branchCount, message });
+  return ok({ fetched: true, pulled: advance.pulled, branchCount, message });
+}
+
+/**
+ * Fast-forward the checked-out branch to origin/<branch> when — and only when —
+ * it is safe: a named branch, a clean tree, an existing origin counterpart, and
+ * a real fast-forward. Every unsafe case is a normal, non-destructive outcome.
+ */
+async function advanceWorkingTree(
+  repo: string,
+  runGit: (args: string[], cwd: string, timeoutMs?: number) => Promise<Result<string, string>>,
+): Promise<{ pulled: boolean; detail: string }> {
+  const branchRes = await runGit(["branch", "--show-current"], repo);
+  const branch = branchRes.ok ? branchRes.value.trim() : "";
+  if (!branch) return { pulled: false, detail: "detached HEAD; monitor list left as-is." };
+
+  const dirty = await runGit(["status", "--porcelain"], repo);
+  if (dirty.ok && dirty.value.trim().length > 0) {
+    return { pulled: false, detail: `working tree has local changes; monitor list left as-is on ${branch}.` };
+  }
+
+  const remoteRef = `origin/${branch}`;
+  const exists = await runGit(["rev-parse", "--verify", "--quiet", `${remoteRef}^{commit}`], repo);
+  if (!exists.ok || exists.value.trim().length === 0) {
+    return { pulled: false, detail: `branch ${branch} has no origin counterpart; monitor list reflects it.` };
+  }
+
+  const ff = await runGit(["merge", "--ff-only", remoteRef], repo);
+  if (!ff.ok) {
+    return { pulled: false, detail: `${branch} has diverged from ${remoteRef}; monitor list left as-is.` };
+  }
+  return { pulled: true, detail: `monitor list up to date on ${branch}.` };
 }
 
 /**
