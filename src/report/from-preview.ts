@@ -15,6 +15,7 @@ import {
 import { unixMsToIso } from "../util/time.js";
 import { keyFromPairs, keyFromRecord } from "../util/dimension-key.js";
 import type { AcquisitionReport } from "../geneva/preview-client.js";
+import { intersectHierarchy } from "../serve/topology.js";
 
 export interface PreviewContext {
   monitor: { id: string; name: string; version: string | number | null };
@@ -25,6 +26,7 @@ export interface PreviewContext {
   windowEndMs: number;
   generatedAtMs: number;
   acquisition: AcquisitionReport;
+  topologyHierarchy: string[];
 }
 
 function dimensionMap(
@@ -200,6 +202,9 @@ export function envelopeFromPreview(
     diagnostics.push(`${errored} of ${resources.length} resource(s) could not be evaluated.`);
   }
 
+  const availableDims = resources[0] ? Object.keys(resources[0].dimensions) : [];
+  const groupHierarchy = intersectHierarchy(ctx.topologyHierarchy, availableDims);
+
   const envelope: SimulationEnvelopeV1 = {
     schemaVersion: "1",
     executionStatus,
@@ -226,6 +231,7 @@ export function envelopeFromPreview(
     resources,
     decisionTraces,
     diagnostics,
+    groupHierarchy,
   };
 
   return simulationEnvelopeSchema.parse(envelope);

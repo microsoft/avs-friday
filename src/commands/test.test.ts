@@ -68,6 +68,7 @@ function harness(over: Partial<TestDeps> = {}) {
     openFile: async (p) => void opened.push(p),
     now: () => Date.UTC(2026, 6, 17, 6, 0, 1),
     log: () => {},
+    loadTopology: async () => ({}),
     ...over,
   };
   return { files, opened, deps };

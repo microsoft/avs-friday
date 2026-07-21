@@ -102,21 +102,23 @@ function groupSummaryText(g: ResourceGroup): string {
   return bits.join(" · ");
 }
 
-function groupsSection(m: ReportModel): string {
-  return m.groups
-    .map((g) => {
-      const open = g.status === "fire" ? " open" : "";
-      const badge = GROUP_BADGE[g.status];
-      return `<details class="group ${g.status}"${open}>
+function renderGroup(g: ResourceGroup): string {
+  const open = g.status === "fire" ? " open" : "";
+  const badge = GROUP_BADGE[g.status];
+  const inner =
+    g.children.length > 0 ? g.children.map(renderGroup).join("\n") : resourceTable(g.resources);
+  return `<details class="group ${g.status}"${open}>
       <summary>
         <span class="badge ${badge.cls}">${badge.label}</span>
         <span class="gkey">${esc(g.dimension)} = <b>${esc(g.value)}</b></span>
         <span class="muted gcount">${esc(groupSummaryText(g))}</span>
       </summary>
-      ${resourceTable(g.resources)}
+      ${inner}
     </details>`;
-    })
-    .join("\n");
+}
+
+function groupsSection(m: ReportModel): string {
+  return m.groups.map(renderGroup).join("\n");
 }
 
 function resourcesSection(m: ReportModel): string {
@@ -164,7 +166,8 @@ details.group[open]>summary::before{transform:rotate(90deg)}
 details.group>summary:hover{background:rgba(255,255,255,.03)}
 details.group .gkey{font-size:14px}details.group .gcount{margin-left:auto;font-size:12px}
 details.group.fire{border-color:var(--fire)}details.group.warn{border-color:var(--warn)}
-details.group table{margin:0;border-radius:0;border-top:1px solid var(--line)}`;
+details.group table{margin:0;border-radius:0;border-top:1px solid var(--line)}
+details.group .group{margin:8px 12px;border-left:2px solid var(--line)}`;
 
 export function renderHtml(env: SimulationEnvelopeV1, groupBy: string | null = null): string {
   const m: ReportModel = toReportModel(env, groupBy);
@@ -192,7 +195,7 @@ ${banner}
 <div>${summaryChips(m)}</div>
 <h2>Firings (${m.firings.length})</h2>
 ${firingsSection(m)}
-<h2>Resources (${m.resources.length})${m.groupDimension ? ` — grouped by ${esc(m.groupDimension)}` : ""}</h2>
+<h2>Resources (${m.resources.length})${m.groupHierarchy.length > 0 ? ` — grouped by ${esc(m.groupHierarchy.join(" › "))}` : ""}</h2>
 ${resourcesSection(m)}
 ${diagnostics}
 <footer>content hash <span class="mono">${esc(m.contentHash)}</span> · generated ${esc(m.generatedAtUtc)} · rendered from Geneva's production preview engine — no evaluation logic in this tool.</footer>

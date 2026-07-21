@@ -76,6 +76,7 @@ export const simulationEnvelopeSchema = z
     resources: z.array(resourceResultSchema),
     decisionTraces: z.array(decisionTraceSchema),
     diagnostics: z.array(z.string()),
+    groupHierarchy: z.array(z.string()).optional(),
   })
   .superRefine((env, ctx) => {
     for (const issue of envelopeInvariantIssues(env)) {

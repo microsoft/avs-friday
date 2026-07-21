@@ -55,6 +55,7 @@ function baseDeps(over: Partial<ApiDeps> = {}): ApiDeps {
       resolveAuth: async () => ok(authCtx),
       resolveHomeStamp: async () => ok("prod5"),
       makeClient: () => collectorFor("s1"),
+      loadTopology: async () => ({}),
       now: () => Date.UTC(2026, 6, 17, 6, 0, 0),
     },
     ...over,
@@ -149,6 +150,7 @@ describe("handleCompare", () => {
         resolveAuth: async () => ok(authCtx),
         resolveHomeStamp: async () => ok("prod5"),
         makeClient: () => collectorFor(call++ === 0 ? "s1" : "s1"),
+        loadTopology: async () => ({}),
         now: () => Date.UTC(2026, 6, 17, 6, 0, 0),
       },
     });

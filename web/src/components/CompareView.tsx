@@ -73,13 +73,13 @@ export function CompareView({ cmp, groupBy }: { cmp: Comparison; groupBy: string
       {tab === "base" && (
         <div>
           <VerdictBanner env={cmp.base.envelope} />
-          <ResourceGroups resources={cmp.base.envelope.resources} groupBy={groupBy} />
+          <ResourceGroups env={cmp.base.envelope} groupBy={groupBy} />
         </div>
       )}
       {tab === "change" && (
         <div>
           <VerdictBanner env={cmp.change.envelope} />
-          <ResourceGroups resources={cmp.change.envelope.resources} groupBy={groupBy} />
+          <ResourceGroups env={cmp.change.envelope} groupBy={groupBy} />
         </div>
       )}
     </div>

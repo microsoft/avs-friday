@@ -110,7 +110,7 @@ export function App() {
         <div>
           <VerdictBanner env={envelope} />
           <h2>Resources ({envelope.summary.totalResources})</h2>
-          <ResourceGroups resources={envelope.resources} groupBy={null} />
+          <ResourceGroups env={envelope} groupBy={null} />
         </div>
       )}
 

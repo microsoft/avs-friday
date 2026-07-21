@@ -8,6 +8,11 @@ import {
 import { envelopeFromPreview, monitorContentHash, type PreviewContext } from "./from-preview.js";
 import type { SimulationEnvelopeV1 } from "./envelope.js";
 import { isErr, type Result } from "../util/result.js";
+import {
+  loadTopologyForTenant,
+  hierarchyForResourceType,
+  type TopologyMap,
+} from "../serve/topology.js";
 
 export interface PreviewCollector {
   collect(req: {
@@ -37,6 +42,7 @@ export interface SimulationDeps {
   makeClient?: (opts: PreviewClientOptions) => PreviewCollector;
   now?: () => number;
   onProgress?: (event: ProgressEvent) => void;
+  loadTopology?: (tenant: string) => Promise<TopologyMap>;
 }
 
 interface Acquired {
@@ -55,7 +61,11 @@ export async function runSimulation(
   deps: SimulationDeps = {},
 ): Promise<SimulationEnvelopeV1> {
   const now = deps.now ?? Date.now;
+  const loadTopology = deps.loadTopology ?? loadTopologyForTenant;
   const collected = await acquire(input, deps);
+  const topoMap = await loadTopology(input.tenant);
+  const resourceType =
+    typeof input.monitor.raw.resourceType === "string" ? input.monitor.raw.resourceType : undefined;
   const ctx: PreviewContext = {
     monitor: input.monitor,
     tenant: input.tenant,
@@ -65,6 +75,7 @@ export async function runSimulation(
     homeStamp: collected.homeStamp,
     generatedAtMs: now(),
     acquisition: collected.acquisition,
+    topologyHierarchy: hierarchyForResourceType(topoMap, resourceType),
   };
   return envelopeFromPreview(collected.batch, ctx);
 }

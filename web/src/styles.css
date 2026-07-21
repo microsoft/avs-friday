@@ -64,6 +64,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: v
 
 table { width: 100%; border-collapse: collapse; }
 .group table { border-top: 1px solid var(--line); }
+.subgroups { padding: 4px 10px 8px; }
+.subgroups .group { margin: 6px 0; border-left: 2px solid var(--line); }
 th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 tr:last-child td { border-bottom: none; }

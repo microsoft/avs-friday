@@ -23,6 +23,7 @@ function ctx(over: CtxOver = {}): PreviewContext {
     windowStartMs: Date.UTC(2026, 6, 17, 0, 0, 0),
     windowEndMs: Date.UTC(2026, 6, 17, 6, 0, 0),
     generatedAtMs: Date.UTC(2026, 6, 17, 6, 0, 1),
+    topologyHierarchy: [],
     ...rest,
     acquisition: {
       requestedCombinations: 3,

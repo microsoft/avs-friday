@@ -51,6 +51,7 @@ export interface SimulationEnvelope {
   resources: ResourceResult[];
   decisionTraces: DecisionTrace[];
   diagnostics: string[];
+  groupHierarchy?: string[];
 }
 
 export type DiffType =

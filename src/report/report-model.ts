@@ -26,7 +26,7 @@ export interface ReportModel {
   counts: SimulationSummary;
   firings: DecisionTrace[];
   resources: ResourceResult[];
-  groupDimension: string | null;
+  groupHierarchy: string[];
   groups: ResourceGroup[];
   diagnostics: string[];
 }
@@ -47,6 +47,7 @@ export interface ResourceGroup {
   label: string;
   status: GroupStatus;
   counts: GroupCounts;
+  children: ResourceGroup[];
   resources: ResourceResult[];
 }
 
@@ -101,26 +102,42 @@ function groupStatus(counts: GroupCounts): GroupStatus {
   return "unknown";
 }
 
-/** Pick the grouping dimension: explicit flag, else location, else first key. */
-export function resolveGroupBy(
-  resources: ResourceResult[],
-  requested: string | null,
-): string | null {
-  if (requested === "none") return null;
-  if (requested) return requested;
-  const dims = resources[0] ? Object.keys(resources[0].dimensions) : [];
-  if (dims.includes("location")) return "location";
-  return dims[0] ?? null;
+/**
+ * Resolve the nesting hierarchy: `none` → flat; an explicit comma-list overrides;
+ * otherwise the monitor's topology hierarchy (envelope.groupHierarchy), falling
+ * back to single-level location (else first dim) for resource types we don't know.
+ */
+export function resolveHierarchy(env: SimulationEnvelopeV1, requested: string | null): string[] {
+  const availableDims = env.resources[0] ? Object.keys(env.resources[0].dimensions) : [];
+  const avail = new Set(availableDims);
+  if (requested === "none") return [];
+  if (requested && requested.trim().length > 0) {
+    return requested
+      .split(",")
+      .map((s) => s.trim())
+      .filter((d) => avail.has(d));
+  }
+  const fromTopology = (env.groupHierarchy ?? []).filter((d) => avail.has(d));
+  if (fromTopology.length > 0) return fromTopology;
+  if (avail.has("location")) return ["location"];
+  return availableDims[0] ? [availableDims[0]] : [];
 }
 
-export function buildGroups(
+export function buildGroups(resources: ResourceResult[], hierarchy: string[]): ResourceGroup[] {
+  return buildLevel(resources, hierarchy, 0);
+}
+
+/** Group one hierarchy level, recursing into the next; leaf resources live on the deepest level. */
+function buildLevel(
   resources: ResourceResult[],
-  groupBy: string | null,
+  hierarchy: string[],
+  depth: number,
 ): ResourceGroup[] {
-  if (!groupBy) return [];
+  const dim = hierarchy[depth];
+  if (dim === undefined) return [];
   const buckets = new Map<string, ResourceResult[]>();
   for (const r of resources) {
-    const value = r.dimensions[groupBy] ?? "(none)";
+    const value = r.dimensions[dim] ?? "(none)";
     const bucket = buckets.get(value);
     if (bucket) bucket.push(r);
     else buckets.set(value, [r]);
@@ -129,16 +146,21 @@ export function buildGroups(
   const groups: ResourceGroup[] = [];
   for (const [value, bucket] of buckets) {
     const counts = countGroup(bucket);
+    const children = buildLevel(bucket, hierarchy, depth + 1);
     groups.push({
-      dimension: groupBy,
+      dimension: dim,
       value,
-      label: `${groupBy} = ${value}`,
+      label: `${dim} = ${value}`,
       status: groupStatus(counts),
       counts,
-      resources: sortResources(bucket),
+      children,
+      resources: children.length > 0 ? [] : sortResources(bucket),
     });
   }
+  return sortGroups(groups);
+}
 
+function sortGroups(groups: ResourceGroup[]): ResourceGroup[] {
   return groups.sort((a, b) =>
     GROUP_RANK[a.status] === GROUP_RANK[b.status]
       ? a.value.localeCompare(b.value)
@@ -160,8 +182,8 @@ export function toReportModel(
   );
 
   const resources = sortResources(env.resources);
-  const groupDimension = resolveGroupBy(env.resources, groupBy);
-  const groups = buildGroups(resources, groupDimension);
+  const groupHierarchy = resolveHierarchy(env, groupBy);
+  const groups = buildGroups(resources, groupHierarchy);
 
   return {
     title: `Monitor test — ${env.provenance.monitorName || env.provenance.monitorId}`,
@@ -186,7 +208,7 @@ export function toReportModel(
     counts: env.summary,
     firings,
     resources,
-    groupDimension,
+    groupHierarchy,
     groups,
     diagnostics: env.diagnostics,
   };

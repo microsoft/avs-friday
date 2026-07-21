@@ -1,5 +1,5 @@
-import type { ResourceResult } from "../types.js";
-import { buildGroups, dimsLabel, groupDimensionFor, STATUS_CLASS, STATUS_LABEL, type ResourceGroup } from "../view.js";
+import type { ResourceResult, SimulationEnvelope } from "../types.js";
+import { buildGroups, dimsLabel, resolveHierarchy, STATUS_CLASS, STATUS_LABEL, type ResourceGroup } from "../view.js";
 
 function ResourceTable({ resources }: { resources: ResourceResult[] }) {
   return (
@@ -48,15 +48,23 @@ function Group({ group }: { group: ResourceGroup }) {
         <span>{group.dimension} = <b>{group.value}</b></span>
         <span className="gcount">{bits.join(" · ")}</span>
       </summary>
-      <ResourceTable resources={group.resources} />
+      {group.children.length > 0 ? (
+        <div className="subgroups">
+          {group.children.map((child) => (
+            <Group key={child.value} group={child} />
+          ))}
+        </div>
+      ) : (
+        <ResourceTable resources={group.resources} />
+      )}
     </details>
   );
 }
 
-export function ResourceGroups({ resources, groupBy }: { resources: ResourceResult[]; groupBy: string | null }) {
-  const dim = groupDimensionFor(resources, groupBy);
-  const groups = buildGroups(resources, dim);
-  if (groups.length === 0) return <ResourceTable resources={resources} />;
+export function ResourceGroups({ env, groupBy }: { env: SimulationEnvelope; groupBy: string | null }) {
+  const hierarchy = resolveHierarchy(env, groupBy);
+  const groups = buildGroups(env.resources, hierarchy);
+  if (groups.length === 0) return <ResourceTable resources={env.resources} />;
   return (
     <div>
       {groups.map((g) => (

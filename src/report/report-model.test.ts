@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toReportModel, buildGroups, resolveGroupBy } from "./report-model.js";
+import { toReportModel, buildGroups, resolveHierarchy } from "./report-model.js";
 import type { SimulationEnvelopeV1, ResourceResult } from "./envelope.js";
 
 function res(over: Partial<ResourceResult> & { key: string }): ResourceResult {
@@ -38,40 +38,53 @@ function envelope(over: Partial<SimulationEnvelopeV1> = {}): SimulationEnvelopeV
   };
 }
 
-describe("resolveGroupBy", () => {
-  it("defaults to location when present", () => {
-    expect(resolveGroupBy(resources, null)).toBe("location");
+describe("resolveHierarchy", () => {
+  it("uses the envelope's topology hierarchy by default", () => {
+    expect(resolveHierarchy(envelope({ groupHierarchy: ["location", "SddcID"] }), null)).toEqual([
+      "location",
+      "SddcID",
+    ]);
   });
 
-  it("honors an explicit dimension and disables on none", () => {
-    expect(resolveGroupBy(resources, "SddcID")).toBe("SddcID");
-    expect(resolveGroupBy(resources, "none")).toBeNull();
+  it("falls back to location when no topology hierarchy is present", () => {
+    expect(resolveHierarchy(envelope(), null)).toEqual(["location"]);
+  });
+
+  it("honors an explicit comma-list and disables on none", () => {
+    expect(resolveHierarchy(envelope(), "SddcID,location")).toEqual(["SddcID", "location"]);
+    expect(resolveHierarchy(envelope(), "none")).toEqual([]);
+  });
+
+  it("drops requested dimensions the data does not have", () => {
+    expect(resolveHierarchy(envelope(), "location,role")).toEqual(["location"]);
   });
 
   it("falls back to the first dimension when location is absent", () => {
-    const noLoc = [res({ key: "z", dimensions: { role: "internal" } })];
-    expect(resolveGroupBy(noLoc, null)).toBe("role");
+    const noLoc = envelope({ resources: [res({ key: "z", dimensions: { role: "internal" } })] });
+    expect(resolveHierarchy(noLoc, null)).toEqual(["role"]);
   });
 });
 
-describe("buildGroups", () => {
+describe("buildGroups (single level)", () => {
   it("groups by the dimension and rolls up counts", () => {
-    const groups = buildGroups(resources, "location");
+    const groups = buildGroups(resources, ["location"]);
     expect(groups).toHaveLength(2);
     const east = groups.find((g) => g.value === "eastus")!;
     expect(east.counts.total).toBe(2);
     expect(east.counts.firing).toBe(1);
     expect(east.status).toBe("fire");
+    expect(east.children).toHaveLength(0);
+    expect(east.resources).toHaveLength(2);
   });
 
   it("puts firing groups first", () => {
-    const groups = buildGroups(resources, "location");
+    const groups = buildGroups(resources, ["location"]);
     expect(groups[0]!.value).toBe("eastus");
     expect(groups[0]!.status).toBe("fire");
   });
 
   it("stays healthy when evaluated resources are healthy despite unknowns", () => {
-    const groups = buildGroups(resources, "location");
+    const groups = buildGroups(resources, ["location"]);
     const west = groups.find((g) => g.value === "westus")!;
     expect(west.counts.healthy).toBe(1);
     expect(west.counts.errored).toBe(1);
@@ -83,25 +96,48 @@ describe("buildGroups", () => {
       res({ key: "u1", dimensions: { location: "ne" }, status: "error", message: "x" }),
       res({ key: "u2", dimensions: { location: "ne" }, status: "no_data" }),
     ];
-    const groups = buildGroups(allUnknown, "location");
+    const groups = buildGroups(allUnknown, ["location"]);
     expect(groups[0]!.status).toBe("unknown");
   });
 
-  it("returns no groups when grouping is disabled", () => {
-    expect(buildGroups(resources, null)).toHaveLength(0);
+  it("returns no groups when the hierarchy is empty", () => {
+    expect(buildGroups(resources, [])).toHaveLength(0);
+  });
+});
+
+describe("buildGroups (nested)", () => {
+  it("nests by location then SddcID, leaves live on the deepest level", () => {
+    const groups = buildGroups(resources, ["location", "SddcID"]);
+    expect(groups).toHaveLength(2);
+    const east = groups.find((g) => g.value === "eastus")!;
+    expect(east.resources).toHaveLength(0);
+    expect(east.children).toHaveLength(2);
+    expect(east.counts.total).toBe(2);
+    const firingChild = east.children.find((c) => c.status === "fire")!;
+    expect(firingChild.value).toBe("b");
+    expect(firingChild.resources).toHaveLength(1);
+    expect(firingChild.children).toHaveLength(0);
+  });
+
+  it("rolls a firing leaf up to fire at every ancestor level", () => {
+    const groups = buildGroups(resources, ["location", "SddcID"]);
+    expect(groups[0]!.value).toBe("eastus");
+    expect(groups[0]!.status).toBe("fire");
+    expect(groups[0]!.children[0]!.status).toBe("fire");
   });
 });
 
 describe("toReportModel grouping", () => {
-  it("attaches groups and the group dimension by default", () => {
-    const m = toReportModel(envelope());
-    expect(m.groupDimension).toBe("location");
+  it("attaches nested groups from the envelope hierarchy by default", () => {
+    const m = toReportModel(envelope({ groupHierarchy: ["location", "SddcID"] }));
+    expect(m.groupHierarchy).toEqual(["location", "SddcID"]);
     expect(m.groups).toHaveLength(2);
+    expect(m.groups[0]!.children.length).toBeGreaterThan(0);
   });
 
   it("produces no groups when asked for none", () => {
     const m = toReportModel(envelope(), "none");
-    expect(m.groupDimension).toBeNull();
+    expect(m.groupHierarchy).toEqual([]);
     expect(m.groups).toHaveLength(0);
   });
 });

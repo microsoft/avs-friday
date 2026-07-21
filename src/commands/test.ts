@@ -4,6 +4,7 @@ import { loadMonitor as defaultLoadMonitor } from "../monitor/loader.js";
 import { resolveAuth as defaultResolveAuth, resolveHomeStamp as defaultResolveHomeStamp } from "../geneva/auth.js";
 import { type PreviewClientOptions } from "../geneva/preview-client.js";
 import { runSimulation, type PreviewCollector } from "../report/simulate.js";
+import type { TopologyMap } from "../serve/topology.js";
 export type { PreviewCollector };
 import { renderHtml } from "../report/render-html.js";
 import { renderMarkdown } from "../report/render-markdown.js";
@@ -20,6 +21,7 @@ export interface TestDeps {
   writeFile?: (path: string, data: string) => Promise<void>;
   openFile?: (path: string) => Promise<void>;
   now?: () => number;
+  loadTopology?: (tenant: string) => Promise<TopologyMap>;
   log?: (msg: string) => void;
 }
 
@@ -83,6 +85,7 @@ export async function runTest(options: TestOptions, deps: TestDeps = {}): Promis
       ...(deps.resolveHomeStamp ? { resolveHomeStamp: deps.resolveHomeStamp } : {}),
       ...(deps.makeClient ? { makeClient: deps.makeClient } : {}),
       ...(deps.now ? { now: deps.now } : {}),
+      ...(deps.loadTopology ? { loadTopology: deps.loadTopology } : {}),
       onProgress: (e) => {
         if (e.kind === "combinations") {
           log(`Resolved ${e.total} resources · evaluating in ${e.batches} batch(es), ${e.concurrency} at a time…`);

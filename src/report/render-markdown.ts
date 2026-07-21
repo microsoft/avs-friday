@@ -1,4 +1,4 @@
-import type { ReportModel } from "./report-model.js";
+import type { ReportModel, ResourceGroup } from "./report-model.js";
 import { toReportModel } from "./report-model.js";
 import type { SimulationEnvelopeV1 } from "./envelope.js";
 
@@ -25,6 +25,22 @@ function resourceRowsMd(resources: ReportModel["resources"]): string[] {
     );
   }
   return rows;
+}
+
+function pushGroupMd(g: ResourceGroup, lines: string[]): void {
+  const c = g.counts;
+  const tag = c.firing ? ` — ${c.firing} firing` : c.errored ? ` — ${c.errored} unknown` : "";
+  lines.push(`<details${g.status === "fire" ? " open" : ""}>`);
+  lines.push(`<summary>${g.label} · ${c.total} resources${tag}</summary>`);
+  lines.push("");
+  if (g.children.length > 0) {
+    for (const child of g.children) pushGroupMd(child, lines);
+  } else {
+    lines.push(...resourceRowsMd(g.resources));
+    lines.push("");
+  }
+  lines.push("</details>");
+  lines.push("");
 }
 
 export function renderMarkdown(env: SimulationEnvelopeV1, groupBy: string | null = null): string {
@@ -69,19 +85,9 @@ export function renderMarkdown(env: SimulationEnvelopeV1, groupBy: string | null
   lines.push("");
 
   if (m.groups.length > 0) {
-    lines.push(`## Resources (${m.resources.length}) — grouped by ${m.groupDimension}`);
+    lines.push(`## Resources (${m.resources.length}) — grouped by ${m.groupHierarchy.join(" > ")}`);
     lines.push("");
-    for (const g of m.groups) {
-      const c = g.counts;
-      const tag = c.firing ? ` — ${c.firing} firing` : c.errored ? ` — ${c.errored} unknown` : "";
-      lines.push(`<details${g.status === "fire" ? " open" : ""}>`);
-      lines.push(`<summary>${g.label} · ${c.total} resources${tag}</summary>`);
-      lines.push("");
-      lines.push(...resourceRowsMd(g.resources));
-      lines.push("");
-      lines.push("</details>");
-      lines.push("");
-    }
+    for (const g of m.groups) pushGroupMd(g, lines);
   } else {
     lines.push("## Resources");
     lines.push(...resourceRowsMd(m.resources));

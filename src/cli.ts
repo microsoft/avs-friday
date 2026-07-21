@@ -24,7 +24,9 @@ Options for test:
   --report <path>                report output path
   --no-open                      do not auto-open the HTML report
   --fail-on-fire                 exit 1 when the monitor would fire
-  --group-by <dimension|none>    group resources by a dimension (default: location)
+  --group-by <dims|none>         nest resources by comma-separated dimensions
+                                 (default: the monitor's topology hierarchy,
+                                 e.g. location,SddcID; use none to disable)
   --format <html|md|json>        report format (default html)
 
 Options for serve:

@@ -142,4 +142,23 @@ describe("renderHtml", () => {
     expect(html).not.toContain("<details");
     expect(html).not.toContain("grouped by");
   });
+
+  it("nests groups when given a multi-level hierarchy", () => {
+    const env = firingEnvelope({
+      summary: { totalResources: 2, firingResources: 1, healthyResources: 1, noDataResources: 0, erroredResources: 0 },
+      resources: [
+        { key: "location=eastus;SddcID=a", dimensions: { location: "eastus", SddcID: "a" }, status: "firing", severity: 3, firingCount: 1, message: null },
+        { key: "location=eastus;SddcID=b", dimensions: { location: "eastus", SddcID: "b" }, status: "healthy", severity: null, firingCount: 0, message: null },
+      ],
+      decisionTraces: [
+        { evidenceId: "deadbeef12345678", resourceKey: "location=eastus;SddcID=a", conditionName: "sev3", firedAtUtc: "2026-07-17T01:00:00.000Z", severity: 3, summary: "x", metrics: {} },
+      ],
+    });
+    const html = renderHtml(env, "location,SddcID");
+    expect(html).toContain("grouped by location › SddcID");
+    expect(html).toContain("location = <b>eastus</b>");
+    expect(html).toContain("SddcID = <b>a</b>");
+    // both the region parent and the firing child carry the fire+open state
+    expect((html.match(/class="group fire" open/g) ?? []).length).toBeGreaterThanOrEqual(2);
+  });
 });
