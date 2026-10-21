@@ -6,7 +6,7 @@ type Combos = Array<Record<string, string>>;
 
 interface Handler {
   match: (url: string) => boolean;
-  handle: (combinations: Combos) => { status: number; json: unknown };
+  handle: (combinations: Combos, body: Record<string, unknown>) => { status: number; json: unknown };
 }
 
 function bodyAwareFetch(handlers: Handler[]): typeof fetch {
@@ -14,7 +14,7 @@ function bodyAwareFetch(handlers: Handler[]): typeof fetch {
     const handler = handlers.find((h) => h.match(String(url)));
     if (!handler) throw new Error(`no route for ${url}`);
     const body = init?.body ? (JSON.parse(String(init.body)) as { combinations?: Combos }) : {};
-    const { status, json } = handler.handle(body.combinations ?? []);
+    const { status, json } = handler.handle(body.combinations ?? [], body);
     return {
       ok: status >= 200 && status < 300,
       status,
@@ -52,6 +52,49 @@ const comboRoute: Handler = {
   match: (u) => u.endsWith("/combination"),
   handle: () => ({ status: 200, json: combos }),
 };
+
+function seriesCapError(estimated: number, cap: number) {
+  return {
+    status: 500,
+    json: {
+      message: `Too many series requested. Total estimated requested time series:${estimated}, Total requested for this partition:${estimated}, Maximum allowed series count for this partition: ${cap}`,
+    },
+  };
+}
+
+function cappedComboRoute(estimated: number, caps: number[]): Handler {
+  return {
+    match: (u) => u.endsWith("/combination"),
+    handle: (_cs, body) => {
+      const cap = Number(body.maxCombinationToReturn);
+      caps.push(cap);
+      return estimated > cap ? seriesCapError(estimated, cap) : { status: 200, json: combos };
+    },
+  };
+}
+
+const echoRoute: Handler = { match: (u) => u.endsWith("/preview/"), handle: (cs) => ({ status: 200, json: echo(cs) }) };
+
+describe("PreviewClient combination series cap", () => {
+  it("retries once with Geneva's estimated series count when it exceeds the default cap", async () => {
+    const caps: number[] = [];
+    const r = await client([cappedComboRoute(5347, caps), echoRoute]).collect(req);
+    expect(caps).toEqual([5000, 5347]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.batch.combinationResult).toHaveLength(3);
+  });
+
+  it("does not retry when the estimate exceeds the ceiling and says so", async () => {
+    const caps: number[] = [];
+    const r = await client([cappedComboRoute(60_000, caps), echoRoute]).collect(req);
+    expect(caps).toEqual([5000]);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toContain("60000");
+    expect(r.error).toContain("50000");
+  });
+});
 
 describe("PreviewClient.collect", () => {
   it("merges batched evaluate results and reports zero failures", async () => {

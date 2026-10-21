@@ -36,6 +36,8 @@ export interface PreviewClientOptions {
   concurrency?: number;
   requestTimeoutMs?: number;
   maxCombinationToReturn?: number;
+  /** Highest series cap to retry /combination with when Geneva's estimate exceeds the default. */
+  maxSeriesCeiling?: number;
   /** Max retries for a 429 throttle response (honoring Retry-After). */
   maxThrottleRetries?: number;
   /** Test seam: replaces the real backoff sleep. */
@@ -55,6 +57,8 @@ interface PreviewError {
   kind: PreviewErrorKind;
   message: string;
   retryAfterMs?: number;
+  /** Geneva's "Total estimated requested time series" from a too-many-series reply. */
+  estimatedSeries?: number;
 }
 
 export interface CollectRequest {
@@ -78,9 +82,19 @@ function classifyResponse(res: Response, detail: string): PreviewError {
     return { kind: "auth", message: `auth_error ${status}: ${snippet}` };
   }
   if (status >= 500 && /too many series/i.test(detail)) {
-    return { kind: "too_many_series", message: `too_many_series ${status}: ${snippet}` };
+    const estimatedSeries = parseEstimatedSeries(detail);
+    return {
+      kind: "too_many_series",
+      message: `too_many_series ${status}: ${snippet}`,
+      ...(estimatedSeries !== undefined ? { estimatedSeries } : {}),
+    };
   }
   return { kind: "server", message: `query_error ${status}: ${snippet}` };
+}
+
+function parseEstimatedSeries(detail: string): number | undefined {
+  const match = /Total estimated requested time series:\s*(\d+)/i.exec(detail);
+  return match ? Number(match[1]) : undefined;
 }
 
 /** Retry-After may be seconds or an HTTP date; cap at 60s. */
@@ -134,6 +148,7 @@ export class PreviewClient {
   private readonly concurrency: number;
   private readonly requestTimeoutMs: number;
   private readonly maxCombinationToReturn: number;
+  private readonly maxSeriesCeiling: number;
   private readonly maxThrottleRetries: number;
   private readonly sleepFn: (ms: number) => Promise<void>;
 
@@ -147,18 +162,40 @@ export class PreviewClient {
     this.concurrency = Math.max(1, opts.concurrency ?? 3);
     this.requestTimeoutMs = opts.requestTimeoutMs ?? 120_000;
     this.maxCombinationToReturn = opts.maxCombinationToReturn ?? 5000;
+    this.maxSeriesCeiling = opts.maxSeriesCeiling ?? 50_000;
     this.maxThrottleRetries = opts.maxThrottleRetries ?? 3;
     this.sleepFn = opts.sleepFn ?? realSleep;
   }
 
+  /**
+   * Geneva enforces maxCombinationToReturn as the per-partition series cap. When
+   * the monitor's estimate exceeds it, retry once at the estimate (up to the ceiling).
+   */
   async getCombinations(
     req: CollectRequest,
+  ): Promise<Result<Array<Record<string, string>>, PreviewError>> {
+    const first = await this.requestCombinations(req, this.maxCombinationToReturn);
+    if (first.ok || first.error.kind !== "too_many_series") return first;
+    const estimate = first.error.estimatedSeries;
+    if (estimate === undefined || estimate <= this.maxCombinationToReturn) return first;
+    if (estimate > this.maxSeriesCeiling) return err(this.overCeiling(first.error, estimate));
+    return this.requestCombinations(req, estimate);
+  }
+
+  private overCeiling(error: PreviewError, estimate: number): PreviewError {
+    const message = `monitor needs ${estimate} series, above FRIDAY's ceiling of ${this.maxSeriesCeiling}; ${error.message}`;
+    return { ...error, message };
+  }
+
+  private async requestCombinations(
+    req: CollectRequest,
+    cap: number,
   ): Promise<Result<Array<Record<string, string>>, PreviewError>> {
     const body = JSON.stringify({
       monitorConfiguration: req.monitorConfiguration,
       startTime: req.startMs,
       endTime: req.endMs,
-      maxCombinationToReturn: this.maxCombinationToReturn,
+      maxCombinationToReturn: cap,
     });
     const res = await this.post("/combination", body);
     if (!res.ok) return err(res.error);
