@@ -5,6 +5,7 @@ import { Controls, type ControlsState } from "./components/Controls.js";
 import { VerdictBanner } from "./components/VerdictBanner.js";
 import { ResourceGroups } from "./components/ResourceGroups.js";
 import { CompareView } from "./components/CompareView.js";
+import { buildWindow } from "./window.js";
 
 export function App() {
   const [state, setState] = useState<ControlsState>({
@@ -14,6 +15,8 @@ export function App() {
     baseRef: "",
     changeRef: "",
     timeRange: "6h",
+    customStart: "",
+    customEnd: "",
   });
   const [branches, setBranches] = useState<BranchList | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
@@ -41,25 +44,18 @@ export function App() {
   }
 
   async function run() {
+    const built = buildWindow(state);
+    if (built.error !== undefined) return setError(built.error);
     setLoading(true);
     setError(null);
     setEnvelope(null);
     setComparison(null);
     try {
       if (state.mode === "single") {
-        const env = await api.simulate({
-          monitor: state.monitor,
-          ref: state.ref || undefined,
-          timeRange: state.timeRange,
-        });
+        const env = await api.simulate({ monitor: state.monitor, ref: state.ref || undefined, ...built.window });
         setEnvelope(env);
       } else {
-        const cmp = await api.compare({
-          monitor: state.monitor,
-          baseRef: state.baseRef,
-          changeRef: state.changeRef,
-          timeRange: state.timeRange,
-        });
+        const cmp = await api.compare({ monitor: state.monitor, baseRef: state.baseRef, changeRef: state.changeRef, ...built.window });
         setComparison(cmp);
       }
     } catch (e) {
