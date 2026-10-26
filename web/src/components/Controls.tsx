@@ -2,16 +2,23 @@ import { useEffect, useState } from "react";
 import type { BranchList, MonitorRef, TimeRange } from "../types.js";
 import { api } from "../api.js";
 import { SearchableSelect, type Option } from "./SearchableSelect.js";
+import { buildWindow, toLocalInput, type RangeChoice, type WindowChoice } from "../window.js";
 
 const RANGES: TimeRange[] = ["1h", "6h", "12h", "24h"];
+const DEFAULT_CUSTOM_MS = 86_400_000;
 
-export interface ControlsState {
+export interface ControlsState extends WindowChoice {
   monitor: string;
   mode: "single" | "compare";
   ref: string;
   baseRef: string;
   changeRef: string;
-  timeRange: TimeRange;
+}
+
+function rangePatch(value: RangeChoice, state: ControlsState): Partial<ControlsState> {
+  if (value !== "custom" || (state.customStart && state.customEnd)) return { timeRange: value };
+  const now = Date.now();
+  return { timeRange: value, customStart: toLocalInput(now - DEFAULT_CUSTOM_MS), customEnd: toLocalInput(now) };
 }
 
 export interface ControlsProps {
@@ -61,6 +68,7 @@ export function Controls({ state, branches, loading, resyncing, refreshKey, onCh
     .map((m) => ({ value: m.id, label: m.name }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const branchOpts = branchOptions(branches);
+  const windowError = buildWindow(state).error;
 
   return (
     <div className="controls">
@@ -103,15 +111,30 @@ export function Controls({ state, branches, loading, resyncing, refreshKey, onCh
       )}
 
       <div className="field">
-        <label>Time range</label>
-        <select value={state.timeRange} onChange={(e) => onChange({ timeRange: e.target.value as TimeRange })}>
+        <label htmlFor="time-range">Time range</label>
+        <select id="time-range" value={state.timeRange} onChange={(e) => onChange(rangePatch(e.target.value as RangeChoice, state))}>
           {RANGES.map((r) => (
             <option key={r} value={r}>{r}</option>
           ))}
+          <option value="custom">Custom…</option>
         </select>
       </div>
 
-      <button className="run" disabled={loading || !state.monitor} onClick={onRun}>
+      {state.timeRange === "custom" && (
+        <>
+          <div className="field">
+            <label htmlFor="custom-start">Start</label>
+            <input id="custom-start" type="datetime-local" value={state.customStart} max={state.customEnd || undefined} onChange={(e) => onChange({ customStart: e.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="custom-end">End</label>
+            <input id="custom-end" type="datetime-local" value={state.customEnd} min={state.customStart || undefined} onChange={(e) => onChange({ customEnd: e.target.value })} />
+          </div>
+          {windowError && <span className="window-error">{windowError}</span>}
+        </>
+      )}
+
+      <button className="run" disabled={loading || !state.monitor || !!windowError} onClick={onRun}>
         {loading ? "Running…" : state.mode === "compare" ? "Compare" : "Run Simulation"}
       </button>
 
